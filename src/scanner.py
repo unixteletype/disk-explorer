@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Read-only filesystem metadata index for macOS and Linux (stdlib only)."""
+import argparse
+import os
+import platform
+import sqlite3
+import stat
+import subprocess
+import sys
+import time
+
+SCHEMA = '''
+CREATE TABLE IF NOT EXISTS scans (
+ id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL, finished_at INTEGER,
+ host TEXT NOT NULL, status TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS volumes (
+ scan_id INTEGER NOT NULL REFERENCES scans(id), mount TEXT NOT NULL,
+ source TEXT NOT NULL, total_bytes INTEGER, used_bytes INTEGER, free_bytes INTEGER,
+ PRIMARY KEY (scan_id, mount)
+);
+CREATE TABLE IF NOT EXISTS entries (
+ id INTEGER PRIMARY KEY, scan_id INTEGER NOT NULL REFERENCES scans(id),
+ parent_id INTEGER REFERENCES entries(id), path TEXT NOT NULL,
+ path_bytes BLOB NOT NULL, kind TEXT NOT NULL, device TEXT NOT NULL,
+ inode TEXT NOT NULL, mode INTEGER NOT NULL, uid INTEGER NOT NULL, gid INTEGER NOT NULL,
+ nlink INTEGER NOT NULL, logical_bytes INTEGER NOT NULL,
+ allocated_bytes INTEGER NOT NULL, accounted_bytes INTEGER NOT NULL,
+ tree_bytes INTEGER, mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL,
+ birthtime_ns INTEGER, traversal TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS entries_scan_kind_size ON entries(scan_id, kind, accounted_bytes DESC);
+CREATE INDEX IF NOT EXISTS entries_scan_tree ON entries(scan_id, tree_bytes DESC);
+CREATE INDEX IF NOT EXISTS entries_parent ON entries(parent_id);
+CREATE TABLE IF NOT EXISTS errors (
+ scan_id INTEGER NOT NULL REFERENCES scans(id), path TEXT NOT NULL, message TEXT NOT NULL
+);
+'''
+
+
+def display(path):
+    return os.fsencode(path).decode('utf-8', 'backslashreplace')
+
+
+def mounts():
+    p = subprocess.run(['df', '-kP', '-a'], capture_output=True, text=True,
+                       errors='surrogateescape', check=True)
+    result = []
+    for line in p.stdout.splitlines()[1:]:
+        fields = line.split(None, 5)
+        if len(fields) != 6:
+            continue
+        source, total, used, free, _, mount = fields
+        try:
+            result.append((os.path.normpath(mount), source, int(total)*1024,
+                           int(used)*1024, int(free)*1024))
+        except ValueError:
+            continue
+    return result
+
+
+def kind_of(mode):
+    for test, name in [(stat.S_ISDIR, 'directory'), (stat.S_ISREG, 'file'),
+                       (stat.S_ISLNK, 'symlink'), (stat.S_ISSOCK, 'socket'),
+                       (stat.S_ISFIFO, 'fifo'), (stat.S_ISCHR, 'char'),
+                       (stat.S_ISBLK, 'block')]:
+        if test(mode):
+            return name
+    return 'other'
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--db', default='~/disk-index.sqlite3')
+    p.add_argument('--root', action='append', help='Scan only this tree; repeatable.')
+    p.add_argument('--max-db-mib', type=int, default=4096,
+                   help='Maximum SQLite main database size in MiB (default 4096).')
+    p.add_argument('--all-mounts', action='store_true',
+                   help='Also scan mounted device filesystems including disk images.')
+    args = p.parse_args()
+    if args.max_db_mib < 1:
+        p.error('--max-db-mib must be positive')
+    dbpath = os.path.realpath(os.path.expanduser(args.db))
+    os.makedirs(os.path.dirname(dbpath), exist_ok=True)
+    # Create a private file without changing permissions of an existing database.
+    fd = os.open(dbpath, os.O_CREAT | os.O_RDWR, 0o600)
+    os.close(fd)
+    db = sqlite3.connect(dbpath, timeout=30)
+    free = os.statvfs(os.path.dirname(dbpath))
+    available = free.f_bavail * free.f_frsize
+    if available < 2 * 1024**3:
+        db.close()
+        sys.exit('Less than 2 GiB available on database filesystem; refusing to scan.')
+    db.execute('PRAGMA foreign_keys=ON')
+    db.execute('PRAGMA journal_mode=DELETE')
+    page_size = db.execute('PRAGMA page_size').fetchone()[0]
+    limit = args.max_db_mib * 1024 * 1024 // page_size
+    if db.execute('PRAGMA page_count').fetchone()[0] > limit:
+        sys.exit('Existing database exceeds --max-db-mib; increase limit or choose a new database.')
+    db.execute(f'PRAGMA max_page_count={limit}')
+    db.executescript(SCHEMA)
+    scan = db.execute('INSERT INTO scans(started_at, host, status) VALUES (?, ?, ?)',
+                      (int(time.time()), platform.node(), 'running')).lastrowid
+    db.commit()
+    count = errors = 0
+    seen_dirs = set()
+    seen_links = set()
+    excluded = {dbpath, *(dbpath + s for s in ('-journal', '-wal', '-shm'))}
+    excluded_inodes = set()
+    for path in excluded:
+        try:
+            s = os.lstat(path)
+            excluded_inodes.add((s.st_dev, s.st_ino))
+        except OSError:
+            pass
+
+    def log_error(path, exc):
+        nonlocal errors
+        errors += 1
+        db.execute('INSERT INTO errors VALUES (?, ?, ?)', (scan, display(path), str(exc).encode('utf-8', 'backslashreplace').decode('utf-8')))
+
+    def progress():
+        if count % 2000 == 0:
+            db.commit()
+            fs = os.statvfs(os.path.dirname(dbpath))
+            if fs.f_bavail * fs.f_frsize < 2 * 1024**3:
+                raise OSError('Less than 2 GiB available on database filesystem; stopping scan.')
+        if count % 50000 == 0:
+            print(f'{count:,} entries indexed; {errors:,} errors', file=sys.stderr)
+
+    status = 'complete'
+    failure = None
+    stack = []
+    try:
+        try:
+            vols = mounts()
+        except (OSError, subprocess.CalledProcessError) as exc:
+            log_error('/', exc)
+            vols = []
+        for mount, source, total, used, free in vols:
+            db.execute('INSERT OR REPLACE INTO volumes VALUES (?, ?, ?, ?, ?, ?)',
+                       (scan, display(mount), display(source), total, used, free))
+        boundaries = {m[0] for m in vols}
+        device_mounts = [m[0] for m in vols if m[1].startswith('/dev/')]
+        if args.root:
+            selected = args.root
+        elif platform.system() == 'Darwin' and os.path.isdir('/System/Volumes/Data'):
+            # Scan the writable volume first, not simulator/OS disk images.
+            selected = ['/System/Volumes/Data']
+            if '/nix' in device_mounts:
+                selected.append('/nix')
+            selected.append('/')
+            if args.all_mounts:
+                selected.extend(device_mounts)
+        else:
+            selected = ['/', *device_mounts]
+        # Keep user-specified and default priority rather than sorting by depth.
+        roots = list(dict.fromkeys(os.path.realpath(os.path.expanduser(r)) for r in selected))
+        print('Scan roots: ' + ', '.join(map(display, roots)), file=sys.stderr)
+        skipped = sorted(set(device_mounts) - set(selected))
+        if skipped:
+            print('Other device mounts not scanned separately: ' + ', '.join(map(display, skipped)), file=sys.stderr)
+        rootset = set(roots)
+        skip_mounts = boundaries | {os.path.realpath(m) for m in boundaries} | rootset
+        db.commit()
+
+        def enter(path, parent, root, root_dev):
+            nonlocal count
+            if path in excluded or (path != root and path in skip_mounts):
+                return 0
+            try:
+                s = os.lstat(path)
+            except OSError as exc:
+                log_error(path, exc)
+                return 0
+            key = (s.st_dev, s.st_ino)
+            if s.st_dev != root_dev or key in excluded_inodes:
+                return 0
+            kind = kind_of(s.st_mode)
+            allocated = getattr(s, 'st_blocks', 0) * 512
+            accounted = allocated
+            traversal = 'leaf'
+            if kind == 'directory':
+                if key in seen_dirs:
+                    traversal = 'alias'
+                    accounted = 0
+                else:
+                    seen_dirs.add(key)
+                    traversal = 'pending'
+            elif s.st_nlink > 1:
+                if key in seen_links:
+                    accounted = 0
+                else:
+                    seen_links.add(key)
+            birth = getattr(s, 'st_birthtime_ns', None)
+            if birth is None and hasattr(s, 'st_birthtime'):
+                birth = int(s.st_birthtime * 1e9)
+            row = db.execute('''INSERT INTO entries
+              (scan_id,parent_id,path,path_bytes,kind,device,inode,mode,uid,gid,nlink,
+               logical_bytes,allocated_bytes,accounted_bytes,tree_bytes,mtime_ns,ctime_ns,birthtime_ns,traversal)
+              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+              (scan, parent, display(path), os.fsencode(path), kind, str(s.st_dev), str(s.st_ino),
+               s.st_mode, s.st_uid, s.st_gid, s.st_nlink, s.st_size, allocated, accounted,
+               None if traversal == 'pending' else accounted, s.st_mtime_ns, s.st_ctime_ns, birth, traversal)).lastrowid
+            count += 1
+            progress()
+            if traversal != 'pending':
+                return accounted
+            try:
+                it = os.scandir(path)
+            except OSError as exc:
+                log_error(path, exc)
+                db.execute('UPDATE entries SET tree_bytes=?, traversal=? WHERE id=?',
+                           (accounted, 'unreadable', row))
+                if stack:
+                    stack[-1][4] = 'partial'
+                return accounted
+            stack.append([path, row, it, accounted, 'scanned'])
+            return 0
+
+        for root in roots:
+            print(f'Indexing {display(root)}', file=sys.stderr)
+            try:
+                root_dev = os.lstat(root).st_dev
+            except OSError as exc:
+                log_error(root, exc)
+                continue
+            enter(root, None, root, root_dev)
+            while stack:
+                frame = stack[-1]
+                try:
+                    child = next(frame[2])
+                except StopIteration:
+                    child = None
+                except OSError as exc:
+                    log_error(frame[0], exc)
+                    frame[4] = 'partial'
+                    child = None
+                if child is None:
+                    frame[2].close()
+                    stack.pop()
+                    db.execute('UPDATE entries SET tree_bytes=?, traversal=? WHERE id=?',
+                               (frame[3], frame[4], frame[1]))
+                    if stack:
+                        stack[-1][3] += frame[3]
+                        if frame[4] == 'partial':
+                            stack[-1][4] = 'partial'
+                else:
+                    frame[3] += enter(child.path, frame[1], root, root_dev)
+        if errors:
+            status = 'complete_with_errors'
+    except (KeyboardInterrupt, sqlite3.Error, OSError) as exc:
+        status = 'interrupted' if isinstance(exc, KeyboardInterrupt) else 'failed'
+        failure = str(exc) or status
+        db.rollback()
+    finally:
+        for frame in stack:
+            frame[2].close()
+        try:
+            if failure:
+                try:
+                    log_error(dbpath, failure)
+                except sqlite3.Error:
+                    pass
+            db.execute('UPDATE scans SET status=?, finished_at=? WHERE id=?',
+                       (status, int(time.time()), scan))
+            db.commit()
+        except sqlite3.Error as exc:
+            print(f'Could not finalize scan: {exc}', file=sys.stderr)
+            status = 'failed'
+        db.close()
+    print(f'{status}: scan {scan}, {count:,} entries visited, {errors:,} errors; {dbpath}', file=sys.stderr)
+    if failure:
+        print(failure, file=sys.stderr)
+    return 0 if status.startswith('complete') else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

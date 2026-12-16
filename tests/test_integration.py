@@ -1,0 +1,73 @@
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from contextlib import closing
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'src'))
+import web
+
+class Integration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        base = Path(cls.tmp.name)
+        cls.root = base / 'fixture'
+        cls.root.mkdir()
+        (cls.root / 'folder').mkdir()
+        f = cls.root / 'folder' / 'large.bin'
+        f.write_bytes(b'x' * 8192)
+        os.link(f, cls.root / 'hardlink')
+        (cls.root / 'symlink').symlink_to(f)
+        cls.db = base / 'index.sqlite3'
+        subprocess.run([sys.executable, str(ROOT / 'src/scanner.py'),
+                        '--root', str(cls.root), '--db', str(cls.db),
+                        '--max-db-mib', '16'], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_metadata_and_integrity(self):
+        with closing(web.connect(self.db)) as db:
+            self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+            self.assertEqual(db.execute('SELECT status FROM scans').fetchone()[0], 'complete')
+            self.assertEqual(db.execute('SELECT count(*) FROM entries').fetchone()[0], 5)
+            rows = db.execute("SELECT allocated_bytes,accounted_bytes FROM entries WHERE kind='file'").fetchall()
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(sum(r[1] for r in rows), max(r[0] for r in rows))
+            self.assertEqual(db.execute('SELECT tree_bytes FROM entries WHERE parent_id IS NULL').fetchone()[0], db.execute('SELECT sum(accounted_bytes) FROM entries').fetchone()[0])
+            self.assertEqual(db.execute("SELECT count(*) FROM entries WHERE kind='symlink'").fetchone()[0], 1)
+            with self.assertRaises(sqlite3.OperationalError):
+                db.execute('DELETE FROM entries')
+
+    def test_dashboard_views(self):
+        with closing(web.connect(self.db)) as db:
+            for section in ('overview', 'browse', 'files', 'details'):
+                self.assertEqual(web.load(db, section=section)['section'], section)
+            root = db.execute('SELECT id FROM entries WHERE parent_id IS NULL').fetchone()[0]
+            self.assertEqual(web.load(db, folder=root, section='browse')['total'], 3)
+            with self.assertRaises(LookupError):
+                web.load(db, folder=9999, section='browse')
+
+    def test_django_template(self):
+        try:
+            from django.conf import settings
+            from django.template import Engine, Context
+            import django
+        except ImportError:
+            self.skipTest('Django not present in this runtime; required by Nix check')
+        if not settings.configured:
+            settings.configure(USE_I18N=False)
+        django.setup()
+        template = Engine().from_string(web.TEMPLATE)
+        with closing(web.connect(self.db)) as db:
+            for section in ('overview', 'browse', 'files', 'details'):
+                self.assertIn('Storage', template.render(Context(web.load(db, section=section))))
+
+if __name__ == '__main__':
+    unittest.main()

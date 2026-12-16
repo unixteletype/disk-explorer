@@ -1,0 +1,38 @@
+{ ... }:
+{
+  perSystem = { pkgs, config, ... }:
+    let
+      python = pkgs.python3.withPackages (ps: [ ps.django ]);
+      scanner = pkgs.writeShellApplication {
+        name = "disk-index";
+        runtimeInputs = [ pkgs.coreutils ];
+        text = ''exec ${python}/bin/python3 ${../src/scanner.py} "$@"'';
+      };
+      web = pkgs.writeShellApplication {
+        name = "disk-explorer";
+        text = ''exec ${python}/bin/python3 ${../src/web.py} "$@"'';
+      };
+    in {
+      packages.default = pkgs.symlinkJoin {
+        name = "disk-explorer-0.5.0-dev";
+        paths = [ scanner web ];
+        meta.mainProgram = "disk-explorer";
+      };
+      apps.default.program = "${config.packages.default}/bin/disk-explorer";
+      apps.scan.program = "${config.packages.default}/bin/disk-index";
+      devShells.default = pkgs.mkShellNoCC {
+        packages = [ python pkgs.sqlite pkgs.git pkgs.gh pkgs.taskwarrior2 pkgs.jq ];
+      };
+      checks.integration = pkgs.runCommand "disk-explorer-tests" {
+        nativeBuildInputs = [ python pkgs.coreutils ];
+      } ''
+        export HOME="$TMPDIR"
+        export PYTHONDONTWRITEBYTECODE=1
+        cd ${../.}
+        python3 -c 'import django'
+        python3 -m unittest discover -s tests -v
+        touch "$out"
+      '';
+      checks.package = config.packages.default;
+    };
+}
