@@ -21,7 +21,7 @@
       apps.default.program = "${config.packages.default}/bin/disk-explorer";
       apps.scan.program = "${config.packages.default}/bin/disk-index";
       devShells.default = pkgs.mkShellNoCC {
-        packages = [ python pkgs.sqlite pkgs.git pkgs.gh pkgs.taskwarrior2 pkgs.jq ];
+        packages = [ python pkgs.sqlite pkgs.git pkgs.gh pkgs.taskwarrior3 pkgs.jq ];
       };
       checks.integration = pkgs.runCommand "disk-explorer-tests" {
         nativeBuildInputs = [ python pkgs.coreutils ];
