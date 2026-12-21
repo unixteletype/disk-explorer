@@ -36,6 +36,28 @@ def review_group(path):
     return 'other'
 
 
+def layout(rows, x=0, y=0, width=100, height=100):
+    """Split positive folder weights along the longer axis of a 2:1 map."""
+    if not rows:
+        return
+    if len(rows) == 1:
+        rows[0].update(x=x, y=y, width=width, height=height)
+        return
+    total = sum(row['value'] for row in rows)
+    def weight(i):
+        return sum(row['value'] for row in rows[:i])
+    cut = min(range(1, len(rows)), key=lambda i: abs(total - 2 * weight(i)))
+    ratio = weight(cut) / total
+    if width * 2 >= height:
+        split = width * ratio
+        layout(rows[:cut], x, y, split, height)
+        layout(rows[cut:], x + split, y, width - split, height)
+    else:
+        split = height * ratio
+        layout(rows[:cut], x, y, width, split)
+        layout(rows[cut:], x, y + split, width, height - split)
+
+
 def load(db, folder=None, page=1, section='overview'):
     latest = db.execute('SELECT * FROM scans ORDER BY id DESC LIMIT 1').fetchone()
     if latest is None:
@@ -75,6 +97,7 @@ def load(db, folder=None, page=1, section='overview'):
         data['root'] = root[0] if root else None
         # Only finalized, nonzero directory totals; avoid presenting an unfinished tree as complete.
         data['highlights'] = bars([item(r) for r in db.execute('SELECT '+cols+" FROM entries WHERE scan_id=? AND parent_id=? AND kind='directory' AND tree_bytes>0 ORDER BY tree_bytes DESC LIMIT 5", (sid,root[0]))]) if root else []
+        layout(data['highlights'])
     elif section == 'browse':
         current = None
         if folder is not None:
@@ -114,11 +137,27 @@ TEMPLATE = '''<!doctype html>
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink)}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}a:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:4px;border-radius:4px}.shell{display:grid;grid-template-columns:218px minmax(0,1fr);min-height:100vh}.sidebar{padding:34px 16px;position:sticky;top:0;height:100vh;border-right:1px solid var(--line)}.brand{font-size:17px;font-weight:650;letter-spacing:-.4px;margin:0 12px 34px}.brandmark{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--soft);color:var(--accent);margin-right:7px}.nav a{display:block;color:var(--ink);padding:10px 12px;margin:4px 0;border-radius:8px}.nav a[aria-current=page]{background:var(--soft);color:var(--accent);font-weight:600}.nav a:hover{text-decoration:none;background:var(--soft)}.local{position:absolute;bottom:26px;left:28px;font-size:12px;color:var(--muted)}main{width:100%;max-width:1000px;padding:48px 48px 70px;margin:0 auto;min-width:0}.top{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:28px}h1{font-size:32px;letter-spacing:-1.3px;line-height:1.2;margin:0;font-weight:650}h2{font-size:19px;letter-spacing:-.4px;margin:0 0 14px;font-weight:650}.status{font-size:13px;color:var(--muted);display:flex;gap:12px;align-items:center;flex-wrap:wrap}.status .warning{color:var(--warn)}.panel{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:26px;margin-bottom:26px}.eyebrow{color:var(--muted);font-size:14px}.hero{font-size:clamp(34px,6vw,57px);line-height:1.1;letter-spacing:-2.5px;font-weight:650;margin:10px 0 20px;font-variant-numeric:tabular-nums}.hero span{font-size:20px;letter-spacing:-.5px;font-weight:500;color:var(--muted)}.capacity{display:flex;height:14px;background:var(--track);border-radius:8px;overflow:hidden;margin:18px 0 10px}.capacity .free{background:var(--accent);height:100%;margin-left:auto}.caption{color:var(--muted);font-size:13px}.capacitylabels{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.headrow{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.headrow a{font-size:13px}.row{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:14px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line)}.row:last-child{border-bottom:0}.name{font-weight:550;overflow-wrap:anywhere}.size{text-align:right;font-variant-numeric:tabular-nums;white-space:normal}.track{height:5px;background:var(--track);border-radius:5px;margin-top:7px;overflow:hidden}.fill{height:100%;background:var(--accent);border-radius:5px}.note{color:var(--muted);margin:0 0 20px;font-size:14px}.path{overflow-wrap:anywhere;color:var(--muted);font-size:12px}.crumb{margin-bottom:18px;display:flex;gap:16px;flex-wrap:wrap}.pager{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:20px}.row details{grid-column:1/-1;margin-top:-7px}.row details summary{font-size:12px;color:var(--muted);cursor:pointer}.row details p{margin:6px 0}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:20px}.stat{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}.vol{padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.vol:last-child{border:0}details summary{cursor:pointer}summary:hover{color:var(--accent)}.empty{padding:24px 0;color:var(--muted)}
 @media(max-width:720px){.shell{display:block}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:14px 16px}.brand{margin:0 0 10px}.nav{display:flex;flex-wrap:wrap;gap:4px}.nav a{margin:0;padding:8px 10px}.local{display:none}main{padding:24px 16px 40px}.panel{padding:19px}.top{align-items:flex-start;flex-direction:column;gap:8px}.row{grid-template-columns:minmax(0,1fr) 95px}.hero{letter-spacing:-1.5px}}
 .filters,.decide{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.decide{grid-column:1/-1;font-size:13px}.choice[hidden]{display:none}select{font:inherit;color:var(--ink);background:var(--bg);padding:7px 10px;border:1px solid var(--line);border-radius:8px}.filters label{font-size:14px}.choice .path{margin:3px 0}.choice .size{font-weight:600}
+ .map{position:relative;aspect-ratio:2;margin:16px 0}
+.tile{position:absolute;display:grid;place-content:center;grid-template-columns:minmax(0,1fr);text-align:center;overflow:hidden;background:#155b93;color:white;box-shadow:inset 0 0 0 2px var(--panel);border-radius:8px;container-type:size}
+.tile:nth-child(2n){background:#14665f}
+.tile:nth-child(3n){background:#594792}
+.tile span{display:none}
+@container (min-width:84px) and (min-height:58px){.tile span{display:block;padding:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+.tile:focus-visible{z-index:1;min-width:32px;min-height:32px;outline-offset:-4px;outline-color:white}
+.tile:hover{text-decoration:underline;filter:brightness(1.1)}
+@media(forced-colors:active){.tile{border:1px solid LinkText}}
 </style></head><body><div class="shell"><aside class="sidebar"><div class="brand"><span class="brandmark" aria-hidden="true">▤</span>Storage</div><nav class="nav" aria-label="Main navigation"><a href="/" {% if section == 'overview' %}aria-current="page"{% endif %}>Overview</a><a href="/?section=review" {% if section == 'review' %}aria-current="page"{% endif %}>Review</a><a href="/?section=browse" {% if section == 'browse' %}aria-current="page"{% endif %}>Browse</a><a href="/?section=files" {% if section == 'files' %}aria-current="page"{% endif %}>Large files</a><a href="/?section=details" {% if section == 'details' %}aria-current="page"{% endif %}>Details</a></nav><div class="local">Local · Read only</div></aside><main>
 <header class="top"><h1>{% if section == 'review' %}Review files{% elif section == 'browse' %}Browse{% elif section == 'files' %}Large files{% elif section == 'details' %}Details{% else %}Storage overview{% endif %}</h1>{% if scan %}<div class="status"><span {% if scan.status == 'failed' %}class="warning"{% endif %}>{{status_label}}</span><a href="?section={{section}}{% if folder %}&amp;folder={{folder}}{% endif %}{% if page %}&amp;page={{page}}{% endif %}">Refresh</a></div>{% endif %}</header>
 {% if not scan %}<section class="panel"><h2>No scan yet</h2><p class="note">Run the filesystem scanner to see your storage here.</p></section>{% elif section == 'overview' %}
 {% if primary %}<section class="panel" aria-label="Storage capacity"><div class="eyebrow">Available at scan start</div><div class="hero">{{primary.free}} <span>of {{primary.total}}</span></div><div class="capacity" role="img" aria-label="{{primary.available_percent}} percent available"><div class="free" style="width:{{primary.available_percent}}%"></div></div><div class="capacitylabels caption"><span>Not available</span><span>Available · {{primary.available_percent}}%</span></div></section>{% else %}<section class="panel"><p class="note">Storage capacity is not available yet.</p></section>{% endif %}
-<section class="panel"><div class="headrow"><h2>Largest folders</h2><a href="/?section=browse{% if root %}&amp;folder={{root}}{% endif %}">Browse all ›</a></div>{% if partial %}<p class="note">Only folders with saved totals are shown.</p>{% endif %}{% for r in highlights %}<div class="row"><div><a class="name" href="/?section=browse&amp;folder={{r.id}}">{{r.name}}</a>{% if r.incomplete %} <span class="caption">· Partial</span>{% endif %}<div class="track" aria-hidden="true"><div class="fill" style="width:{{r.bar}}%"></div></div></div><div class="size">{{r.size}}</div></div>{% empty %}<p class="empty">{% if scan.status == 'running' %}Folder sizes will appear as scanning progresses.{% else %}No finalized folder sizes in this root.{% endif %}</p>{% endfor %}</section>
+<section class="panel"><div class="headrow"><h2>Largest folders</h2><a href="/?section=browse{% if root %}&amp;folder={{root}}{% endif %}">Browse all ›</a></div>{% if highlights %}
+<p class="note">Area compares up to five largest folders with saved sizes in this root. Open a folder from the map or list.{% if partial or scan.status == 'complete_with_errors' %} Incomplete scan · sizes may change or omit items.{% endif %}</p>
+<div class="map" role="group" aria-label="Largest folders by size">
+{% for r in highlights %}
+<a class="tile" href="/?section=browse&amp;folder={{r.id}}" style="left:{{r.x|stringformat:'.6f'}}%;top:{{r.y|stringformat:'.6f'}}%;width:{{r.width|stringformat:'.6f'}}%;height:{{r.height|stringformat:'.6f'}}%" aria-label="{{r.name}}, {{r.size}}{% if r.incomplete %}, partial{% endif %}" title="{{r.name}} · {{r.size}}{% if r.incomplete %} · Partial{% endif %}"><span>{{r.name}}</span><span>{{r.size}}{% if r.incomplete %} · Partial{% endif %}</span></a>
+{% endfor %}
+</div>
+{% endif %}{% for r in highlights %}<div class="row"><div><a class="name" href="/?section=browse&amp;folder={{r.id}}">{{r.name}}</a>{% if r.incomplete %} <span class="caption">· Partial</span>{% endif %}<div class="track" aria-hidden="true"><div class="fill" style="width:{{r.bar}}%"></div></div></div><div class="size">{{r.size}}</div></div>{% empty %}<p class="empty">{% if scan.status == 'running' %}Folder sizes will appear as scanning progresses.{% else %}No finalized folder sizes in this root.{% endif %}</p>{% endfor %}</section>
 {% elif section == 'browse' %}<div class="crumb"><a href="/?section=browse">All roots</a>{% if current %}<a href="/?section=browse{% if current.parent_id %}&amp;folder={{current.parent_id}}{% endif %}">‹ Parent</a>{% endif %}</div><section class="panel"><h2>{% if current %}{{current.name}}{% else %}Volumes and roots{% endif %}</h2>{% if current %}<p class="path">{{current.path}}</p>{% endif %}{% if partial %}<p class="note">Saved results only. Some folders are unfinished.</p>{% endif %}
 {% for r in rows %}<div class="row"><div>{% if r.kind == 'directory' %}<a class="name" href="/?section=browse&amp;folder={{r.id}}">{{r.name}} ›</a>{% else %}<span class="name">{{r.name}}</span>{% endif %}{% if r.incomplete and r.value != None %} <span class="caption">· Partial</span>{% endif %}{% if r.value != None %}<div class="track" aria-hidden="true"><div class="fill" style="width:{{r.bar}}%"></div></div>{% endif %}</div><div class="size">{{r.size}}</div><details><summary>File information</summary><p class="path">{{r.path}}</p><p class="caption">{{r.kind}} · Allocated {{r.allocated}} · Logical {{r.logical}} · {{r.traversal}}</p></details></div>{% empty %}<p class="empty">No saved entries here.</p>{% endfor %}<div class="pager caption"><span>{% if page > 1 %}<a href="?section=browse{% if folder %}&amp;folder={{folder}}{% endif %}&amp;page={{prev}}">‹ Previous</a>{% endif %}</span><span>Page {{page}} of {{pages}}</span><span>{% if page < pages %}<a href="?section=browse{% if folder %}&amp;folder={{folder}}{% endif %}&amp;page={{next}}">Next ›</a>{% endif %}</span></div></section>
 {% elif section == 'review' %}
