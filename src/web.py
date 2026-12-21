@@ -96,12 +96,13 @@ def load(db, folder=None, page=1, section='overview'):
         for r in rows:
             r['bar'] = round(100*(r['value'] or 0)/maximum, 1) if maximum else 0
         return rows
-    if section == 'overview':
+    if section in ('overview', 'browse'):
         # SQLite may otherwise walk the entire scan in size order. Older
         # inventories without the parent index still use their default plan.
         source = 'entries'
         if any(row[1] == 'entries_parent' for row in db.execute('PRAGMA index_list(entries)')):
             source = 'entries INDEXED BY entries_parent'
+    if section == 'overview':
         root = db.execute(f"""
             SELECT id FROM {source} WHERE scan_id=? AND parent_id IS NULL
             ORDER BY CASE path WHEN '/System/Volumes/Data' THEN 0
@@ -124,9 +125,9 @@ def load(db, folder=None, page=1, section='overview'):
             if current is None: raise LookupError('Folder not found in current scan')
         clause = 'scan_id=? AND parent_id IS NULL' if current is None else 'scan_id=? AND parent_id=?'
         params = (sid,) if current is None else (sid,folder)
-        total = db.execute('SELECT count(*) FROM entries WHERE '+clause, params).fetchone()[0]
+        total = db.execute(f'SELECT count(*) FROM {source} WHERE '+clause, params).fetchone()[0]
         pages = max(1,(total+49)//50); page=min(max(1,page),pages)
-        rows = db.execute('SELECT '+cols+' FROM entries WHERE '+clause+' ORDER BY (tree_bytes IS NULL AND kind=\'directory\') DESC,coalesce(tree_bytes,accounted_bytes) DESC,id LIMIT 50 OFFSET ?', (*params,(page-1)*50))
+        rows = db.execute(f'SELECT {cols} FROM {source} WHERE '+clause+' ORDER BY (tree_bytes IS NULL AND kind=\'directory\') DESC,coalesce(tree_bytes,accounted_bytes) DESC,id LIMIT 50 OFFSET ?', (*params,(page-1)*50))
         data.update(current=item(current) if current else None, rows=bars([item(r) for r in rows]),folder=folder,page=page,pages=pages,prev=page-1,next=page+1,total=total)
     elif section == 'review':
         rows = db.execute("SELECT "+cols+",mtime_ns,nlink FROM entries WHERE scan_id=? AND kind='file' AND accounted_bytes>0 ORDER BY accounted_bytes DESC LIMIT 200", (sid,))

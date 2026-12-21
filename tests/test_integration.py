@@ -45,7 +45,7 @@ class Integration(unittest.TestCase):
             with self.assertRaises(sqlite3.OperationalError):
                 db.execute('DELETE FROM entries')
 
-    def test_overview_skips_unrelated_descendants(self):
+    def test_overview_and_browse_skip_unrelated_descendants(self):
         with closing(web.connect(self.db)) as source, closing(sqlite3.connect(':memory:')) as db:
             source.backup(db)
             db.row_factory = sqlite3.Row
@@ -66,11 +66,15 @@ class Integration(unittest.TestCase):
             data = web.load(db)
             self.assertEqual(data['root'], root)
             self.assertEqual([r['id'] for r in data['highlights']], [folder])
+            listing = web.load(db, section='browse')
+            self.assertEqual(listing['total'], 1)
+            self.assertEqual([r['id'] for r in listing['rows']], [root])
             db.set_progress_handler(None, 0)
             db.execute('PRAGMA query_only=OFF')
             db.execute('DROP INDEX entries_parent')
             db.execute('PRAGMA query_only=ON')
             self.assertEqual(web.load(db), data)
+            self.assertEqual(web.load(db, section='browse'), listing)
 
     def test_review(self):
         with closing(web.connect(self.db)) as db:
