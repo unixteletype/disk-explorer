@@ -131,7 +131,7 @@ def load(db, folder=None, page=1, section='overview'):
     elif section == 'review':
         rows = db.execute("SELECT "+cols+",mtime_ns,nlink FROM entries WHERE scan_id=? AND kind='file' AND accounted_bytes>0 ORDER BY accounted_bytes DESC LIMIT 200", (sid,))
         data['rows'] = []
-        data['scan_date'] = datetime.fromtimestamp(scan['started_at']).strftime('%d %b %Y')
+        data['scan_date'] = datetime.fromtimestamp(scan['finished_at'] or scan['started_at']).strftime('%d %b %Y')
         for row in rows:
             r = item(row)
             r.update(group=review_group(r['path']), parent=str(Path(r['path']).parent),
