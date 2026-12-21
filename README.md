@@ -77,3 +77,7 @@ Open http://127.0.0.1:8767/. This mode rechecks every entry, including files ins
 The main database has a size cap. Allow additional space for the rollback journal and temporary visited IDs. Readers may briefly block during a refresh. If interrupted or over budget, rerun the command after correcting the problem. SQLite recovers the previous committed inventory. A failed first pass has no completed inventory. Directory changes during a walk can still affect results.
 
 Use one readable root on the same host. A different root, a replaced root, or an existing full-scan database requires a separate index. To roll back, stop refreshing and reopen your original inventory. Do not run older scanners against an incremental database.
+
+## Start at login
+
+[Optional Home Manager integration](docs/user-services.md) provides a launchd agent on macOS and a systemd user service on Linux. Both are disabled by default and use an existing index.

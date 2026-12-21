@@ -1,4 +1,4 @@
-{ ... }:
+{ inputs, ... }:
 {
   perSystem = { pkgs, config, ... }:
     let
@@ -33,6 +33,7 @@
         python3 -m unittest discover -s tests -v
         touch "$out"
       '';
+      checks.user-service = import ./check-service.nix { inherit pkgs inputs; };
       checks.package = config.packages.default;
     };
 }
