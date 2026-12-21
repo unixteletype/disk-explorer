@@ -49,3 +49,16 @@ Run `nix run . -- --store-summary` with the host Nix CLI, flakes enabled and acc
 The report sums each registered path's serialized Nix archive (NAR) size once. Nix lists dead paths in print-only mode. The remaining paths are estimated live, including dependencies retained by roots such as old generations. No paths or generations are removed.
 
 These are separate queries. Dead entries without matching registered sizes are counted separately and excluded from byte totals. If no listed dead entries match a size, the report fails instead of guessing. Run while builds and profile changes are idle. A large store may take minutes and each query times out after five minutes. Retry if the daemon is unavailable or the inventory changes. Compression, shared files, snapshots and filesystem overhead can make actual recoverable space differ considerably. Do not add these estimates to scanned disk totals.
+
+## Compare system generations
+
+Run `nix run . -- --generations` to compare the local NixOS or nix-darwin system profile. The profile marker identifies the selected symlink. A different generation may be running. A missing profile, broken generation link or unresolved dependency stops the report.
+
+| Column | Meaning |
+| --- | --- |
+| Reachable | NAR sizes of the generation and its entire dependency graph, counted once within that generation |
+| Shared | Portion also reachable from another listed generation |
+| Only here | Portion unique among the listed generations |
+| Direct references | Number of immediate dependencies, excluding self-references |
+
+Use the combined total instead of adding rows. The five largest shared dependencies show their own NAR sizes and the generations that reference them directly or indirectly. Package names and generation numbers stay in your terminal. Other profiles, development shells and build results may still retain even the “Only here” paths. This report does not remove anything or predict freed space.

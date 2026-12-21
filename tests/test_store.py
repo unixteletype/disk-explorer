@@ -38,3 +38,30 @@ class StoreReport(unittest.TestCase):
             web.main()
         self.assertEqual(exit.exception.code, 1)
         self.assertNotIn('/private', str(err.mock_calls))
+
+
+class Generations(unittest.TestCase):
+    def test_shared_cycles_and_duplicate_roots(self):
+        graph = {
+            'a': dict(narSize=10, references=['hash-common', 'a']),
+            'b': dict(narSize=20, references=['hash-common']),
+            'hash-common': dict(narSize=30, references=['hash-common']),
+        }
+        report = web.compare_generations({1: 'a', 2: 'b', 3: 'b'}, graph, 'system-3-link')
+        self.assertIn('3 (profile) | 50 B | 50 B | 0 B | 1', report)
+        self.assertIn('1 | 40 B | 30 B | 10 B | 1', report)
+        self.assertIn('Combined, counted once: 60 B', report)
+        self.assertIn('common · 30 B · generations 1, 2, 3', report)
+
+    def test_incomplete_graph(self):
+        with self.assertRaises(KeyError):
+            web.compare_generations({1: 'a'}, {'a': dict(references=['missing'])}, '')
+
+    def test_unavailable_profiles(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                web.generation_report(Path(tmp))
+            (Path(tmp) / 'system-1-link').symlink_to('missing')
+            with self.assertRaises(FileNotFoundError):
+                web.generation_report(Path(tmp))
