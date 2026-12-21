@@ -240,7 +240,10 @@ def store_summary():
         sizes[path] = int(size)
     # --print-dead selects the listing operation. Never invoke bare --gc.
     dead = set(query('nix-store', '--gc', '--print-dead'))
-    if not dead.issubset(sizes):
+    # The daemon may also list dead entries without registered NAR sizes.
+    excluded = len(dead - sizes.keys())
+    dead.intersection_update(sizes)
+    if excluded and not dead:
         raise ValueError
     total = sum(sizes.values())
     unused = sum(sizes[path] for path in dead)
@@ -249,6 +252,7 @@ def store_summary():
         f'Total: {human(total)} ({len(sizes):,} paths)',
         f'Live: {human(total - unused)} ({len(sizes) - len(dead):,} paths)',
         f'Potentially reclaimable: {human(unused)} ({len(dead):,} dead paths)',
+        f'Dead entries excluded for missing sizes: {excluded:,}',
         'Not a disk space guarantee. Shared files, compression and changing roots affect recovery.',
     ])
 

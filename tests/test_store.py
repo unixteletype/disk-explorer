@@ -12,11 +12,12 @@ class StoreReport(unittest.TestCase):
     @patch('web.subprocess.run')
     def test_aggregate_only(self, run):
         run.side_effect = [subprocess.CompletedProcess([], 0, data) for data in
-                           (b'/private/a 1024\n/private/b 2048\n', b'/private/a\n')]
+                           (b'/private/a 1024\n/private/b 2048\n', b'/private/a\n/private/unregistered\n')]
         report = web.store_summary()
         self.assertIn('Total: 3.0 KiB', report)
         self.assertIn('Live: 2.0 KiB', report)
         self.assertIn('Potentially reclaimable: 1.0 KiB', report)
+        self.assertIn('Dead entries excluded for missing sizes: 1', report)
         self.assertNotIn('/private', report)
         self.assertEqual([c.args[0] for c in run.call_args_list], [
             ['nix', 'path-info', '--all', '--size', '--store', 'daemon'],
