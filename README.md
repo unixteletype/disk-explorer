@@ -35,3 +35,9 @@ Choices are stored per scan in this browser using entry IDs. Use the same browse
 Totals exclude multi-link entries. Verify files and backups before acting. Shared blocks, skipped paths, snapshots and changes since the scan affect recoverable space.
 
 See [native builds and rollback](docs/ci.md) and [roadmap](ROADMAP.md).
+
+## Compare folders
+
+On Overview, each rectangle represents a share of the combined size of the displayed folders. The map covers up to five positive, finalized folder totals under the preferred root. Files, smaller folders and other roots are outside that comparison. Partial scans can undercount usage.
+
+Tab to a folder and press Return to browse it. The list repeats every link and size, including small tiles. Use Parent to move up or Overview to return to the map.

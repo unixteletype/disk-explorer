@@ -79,5 +79,35 @@ class Integration(unittest.TestCase):
             for section in ('overview', 'browse', 'files', 'review', 'details'):
                 self.assertIn('Storage', template.render(Context(web.load(db, section=section))))
 
+        with closing(web.connect(self.db)) as db:
+            data = web.load(db)
+            data['partial'] = True
+            folder = dict(id=9876, value=1024, size='1 KiB')
+            data['highlights'] = [folder]
+            web.layout(data['highlights'])
+            folder.update(name='<demo>', incomplete=True)
+            html = template.render(Context(data))
+            self.assertIn('aria-label="&lt;demo&gt;, '+folder['size']+', partial"', html)
+            self.assertIn('Incomplete scan', html)
+            self.assertEqual(html.count('folder='+str(folder['id'])+'"'), 2)
+            data['highlights'] = []
+            self.assertNotIn('class="map"', template.render(Context(data)))
+
+
+class FolderMap(unittest.TestCase):
+    def test_proportions_and_bounds(self):
+        for weights in ([], [1], [99, 1], [6, 5, 4, 3, 2]):
+            rows = [dict(value=w) for w in weights]
+            web.layout(rows)
+            for i, r in enumerate(rows):
+                self.assertAlmostEqual(r['width'] * r['height'], 10000*r['value']/sum(weights))
+                for axis, size in [('x','width'), ('y','height')]:
+                    self.assertGreaterEqual(r[axis], 0)
+                    self.assertLessEqual(r[axis]+r[size], 100.000001)
+                for other in rows[:i]:
+                    self.assertTrue(other['x']+other['width'] <= r['x']+1e-8 or
+                                    other['y']+other['height'] <= r['y']+1e-8)
+
+
 if __name__ == '__main__':
     unittest.main()
