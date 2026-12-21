@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS volumes (
  PRIMARY KEY (scan_id, mount)
 );
 CREATE TABLE IF NOT EXISTS entries (
- id INTEGER PRIMARY KEY, scan_id INTEGER NOT NULL REFERENCES scans(id),
+ id INTEGER PRIMARY KEY {sequence}, scan_id INTEGER NOT NULL REFERENCES scans(id),
  parent_id INTEGER REFERENCES entries(id), path TEXT NOT NULL,
  path_bytes BLOB NOT NULL, kind TEXT NOT NULL, device TEXT NOT NULL,
  inode TEXT NOT NULL, mode INTEGER NOT NULL, uid INTEGER NOT NULL, gid INTEGER NOT NULL,
@@ -69,9 +69,59 @@ def kind_of(mode):
     return 'other'
 
 
+REFRESH_ID = 0x44584531  # DXE1, dedicated incremental index.
+COLUMNS = ('scan_id,parent_id,path,path_bytes,kind,device,inode,mode,uid,gid,nlink,'
+           'logical_bytes,allocated_bytes,accounted_bytes,tree_bytes,mtime_ns,ctime_ns,birthtime_ns,traversal')
+PARAMS = ','.join('?' for _ in COLUMNS.split(','))
+INSERT = f'INSERT INTO entries ({COLUMNS}) VALUES ({PARAMS})'
+
+
+def begin_refresh(db, root):
+    # Dedicated inventories have one stable scan and never recycle review IDs.
+    db.execute('BEGIN IMMEDIATE')
+    db.execute('CREATE TEMP TABLE visited(id INTEGER PRIMARY KEY)')
+    previous = db.execute('SELECT id,host FROM scans').fetchone()
+    if previous:
+        scan, host = previous
+        if db.execute('SELECT count(*) FROM scans').fetchone()[0] != 1:
+            raise OSError('Expected one incremental scan.')
+        saved = db.execute('SELECT path_bytes,device,inode FROM entries WHERE parent_id IS NULL').fetchone()
+        info = os.stat(root)
+        if host != platform.node() or saved != (os.fsencode(root), str(info.st_dev), str(info.st_ino)):
+            raise OSError('Root identity changed. Use a separate incremental index.')
+        db.execute('DELETE FROM volumes WHERE scan_id=?', (scan,))
+        return scan
+    return db.execute('INSERT INTO scans(started_at,host,status) VALUES (?,?,?)',
+                      (int(time.time()), platform.node(), 'running')).lastrowid
+
+
+def refresh_entry(db, values):
+    old = db.execute(f'SELECT id,{COLUMNS} FROM entries WHERE path_bytes=?',
+                     (values[3],)).fetchone()
+    if old:
+        row, prior = old[0], old[1:]
+        if values[-1] == 'pending' and prior[-1] == 'scanned':
+            # Keep the previous total until the directory is finalized.
+            values = values[:14] + (prior[14],) + values[15:-1] + ('scanned',)
+        if values != prior:
+            # Changed files must never inherit an earlier review decision.
+            if prior[4] == 'file':
+                db.execute('DELETE FROM entries WHERE id=?', (row,))
+                row = db.execute(INSERT, values).lastrowid
+            else:
+                db.execute(f'UPDATE entries SET ({COLUMNS})=({PARAMS}) WHERE id=?',
+                           (*values, row))
+    else:
+        row = db.execute(INSERT, values).lastrowid
+    db.execute('INSERT INTO visited VALUES (?)', (row,))
+    return row
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--db', default='~/disk-index.sqlite3')
+    p.add_argument('--db', help='Index file (default ~/disk-index.sqlite3)')
+    p.add_argument('--incremental', action='store_true',
+                   help='Atomically refresh a dedicated index for one explicit root')
     p.add_argument('--root', action='append', help='Scan only this tree; repeatable.')
     p.add_argument('--max-db-mib', type=int, default=4096,
                    help='Maximum SQLite main database size in MiB (default 4096).')
@@ -80,7 +130,15 @@ def main():
     args = p.parse_args()
     if args.max_db_mib < 1:
         p.error('--max-db-mib must be positive')
-    dbpath = os.path.realpath(os.path.expanduser(args.db))
+    if args.incremental and (not args.db or len(args.root or []) != 1 or args.all_mounts):
+        p.error('--incremental requires --db and exactly one --root without --all-mounts')
+    dbpath = os.path.realpath(os.path.expanduser(args.db or '~/disk-index.sqlite3'))
+    if args.incremental:
+        root = os.path.realpath(os.path.expanduser(args.root[0]))
+        if not os.path.isdir(root) or os.path.commonpath([root, dbpath]) == root:
+            p.error('Choose an existing directory and an index outside that tree')
+        args.root = [root]
+        root_info = os.stat(root)
     os.makedirs(os.path.dirname(dbpath), exist_ok=True)
     # Create a private file without changing permissions of an existing database.
     fd = os.open(dbpath, os.O_CREAT | os.O_RDWR, 0o600)
@@ -92,16 +150,31 @@ def main():
         db.close()
         sys.exit('Less than 2 GiB available on database filesystem; refusing to scan.')
     db.execute('PRAGMA foreign_keys=ON')
+    initialized = db.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchone()
+    incremental = db.execute("PRAGMA application_id").fetchone()[0] == REFRESH_ID
+    if initialized and incremental != args.incremental:
+        db.close()
+        p.error('Index mode mismatch. Choose a separate database for incremental scans.')
     db.execute('PRAGMA journal_mode=DELETE')
     page_size = db.execute('PRAGMA page_size').fetchone()[0]
     limit = args.max_db_mib * 1024 * 1024 // page_size
     if db.execute('PRAGMA page_count').fetchone()[0] > limit:
         sys.exit('Existing database exceeds --max-db-mib; increase limit or choose a new database.')
     db.execute(f'PRAGMA max_page_count={limit}')
-    db.executescript(SCHEMA)
-    scan = db.execute('INSERT INTO scans(started_at, host, status) VALUES (?, ?, ?)',
-                      (int(time.time()), platform.node(), 'running')).lastrowid
-    db.commit()
+    if args.incremental:
+        if not initialized:
+            db.executescript(f'BEGIN IMMEDIATE; PRAGMA application_id={REFRESH_ID};' + SCHEMA.format(sequence='AUTOINCREMENT') +
+                             'CREATE UNIQUE INDEX refresh_path ON entries(path_bytes); COMMIT;')
+        try:
+            scan = begin_refresh(db, root)
+        except (OSError, sqlite3.Error) as exc:
+            db.close()
+            p.error(str(exc))
+    else:
+        db.executescript(SCHEMA.format(sequence=""))
+        scan = db.execute('INSERT INTO scans(started_at, host, status) VALUES (?, ?, ?)',
+                          (int(time.time()), platform.node(), 'running')).lastrowid
+        db.commit()
     count = errors = 0
     seen_dirs = set()
     seen_links = set()
@@ -116,12 +189,15 @@ def main():
 
     def log_error(path, exc):
         nonlocal errors
+        if args.incremental:
+            raise OSError('Incomplete traversal. Previous inventory retained.') from exc
         errors += 1
         db.execute('INSERT INTO errors VALUES (?, ?, ?)', (scan, display(path), str(exc).encode('utf-8', 'backslashreplace').decode('utf-8')))
 
     def progress():
         if count % 2000 == 0:
-            db.commit()
+            if not args.incremental:
+                db.commit()
             fs = os.statvfs(os.path.dirname(dbpath))
             if fs.f_bavail * fs.f_frsize < 2 * 1024**3:
                 raise OSError('Less than 2 GiB available on database filesystem; stopping scan.')
@@ -162,7 +238,8 @@ def main():
             print('Other device mounts not scanned separately: ' + ', '.join(map(display, skipped)), file=sys.stderr)
         rootset = set(roots)
         skip_mounts = boundaries | {os.path.realpath(m) for m in boundaries} | rootset
-        db.commit()
+        if not args.incremental:
+            db.commit()
 
         def enter(path, parent, root, root_dev):
             nonlocal count
@@ -195,13 +272,10 @@ def main():
             birth = getattr(s, 'st_birthtime_ns', None)
             if birth is None and hasattr(s, 'st_birthtime'):
                 birth = int(s.st_birthtime * 1e9)
-            row = db.execute('''INSERT INTO entries
-              (scan_id,parent_id,path,path_bytes,kind,device,inode,mode,uid,gid,nlink,
-               logical_bytes,allocated_bytes,accounted_bytes,tree_bytes,mtime_ns,ctime_ns,birthtime_ns,traversal)
-              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-              (scan, parent, display(path), os.fsencode(path), kind, str(s.st_dev), str(s.st_ino),
+            values = (scan, parent, display(path), os.fsencode(path), kind, str(s.st_dev), str(s.st_ino),
                s.st_mode, s.st_uid, s.st_gid, s.st_nlink, s.st_size, allocated, accounted,
-               None if traversal == 'pending' else accounted, s.st_mtime_ns, s.st_ctime_ns, birth, traversal)).lastrowid
+               None if traversal == 'pending' else accounted, s.st_mtime_ns, s.st_ctime_ns, birth, traversal)
+            row = refresh_entry(db, values) if args.incremental else db.execute(INSERT, values).lastrowid
             count += 1
             progress()
             if traversal != 'pending':
@@ -239,14 +313,22 @@ def main():
                 if child is None:
                     frame[2].close()
                     stack.pop()
-                    db.execute('UPDATE entries SET tree_bytes=?, traversal=? WHERE id=?',
-                               (frame[3], frame[4], frame[1]))
+                    db.execute('UPDATE entries SET tree_bytes=?, traversal=? WHERE id=? '
+                               'AND (tree_bytes IS NOT ? OR traversal IS NOT ?)',
+                               (frame[3], frame[4], frame[1], frame[3], frame[4]))
                     if stack:
                         stack[-1][3] += frame[3]
                         if frame[4] == 'partial':
                             stack[-1][4] = 'partial'
                 else:
                     frame[3] += enter(child.path, frame[1], root, root_dev)
+        if args.incremental:
+            if not os.path.samestat(root_info, os.stat(root)) or not count:
+                raise OSError('Root changed during refresh.')
+            db.execute('DELETE FROM entries WHERE id NOT IN (SELECT id FROM visited)')
+            db.execute('UPDATE scans SET status=?, finished_at=? WHERE id=?',
+                       ('complete', int(time.time()), scan))
+            db.commit()
         if errors:
             status = 'complete_with_errors'
     except (KeyboardInterrupt, sqlite3.Error, OSError) as exc:
@@ -256,18 +338,19 @@ def main():
     finally:
         for frame in stack:
             frame[2].close()
-        try:
-            if failure:
-                try:
-                    log_error(dbpath, failure)
-                except sqlite3.Error:
-                    pass
-            db.execute('UPDATE scans SET status=?, finished_at=? WHERE id=?',
-                       (status, int(time.time()), scan))
-            db.commit()
-        except sqlite3.Error as exc:
-            print(f'Could not finalize scan: {exc}', file=sys.stderr)
-            status = 'failed'
+        if not args.incremental:
+            try:
+                if failure:
+                    try:
+                        log_error(dbpath, failure)
+                    except sqlite3.Error:
+                        pass
+                db.execute('UPDATE scans SET status=?, finished_at=? WHERE id=?',
+                           (status, int(time.time()), scan))
+                db.commit()
+            except sqlite3.Error as exc:
+                print(f'Could not finalize scan: {exc}', file=sys.stderr)
+                status = 'failed'
         db.close()
     print(f'{status}: scan {scan}, {count:,} entries visited, {errors:,} errors; {dbpath}', file=sys.stderr)
     if failure:

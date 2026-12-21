@@ -62,3 +62,18 @@ Run `nix run . -- --generations` to compare the local NixOS or nix-darwin system
 | Direct references | Number of immediate dependencies, excluding self-references |
 
 Use the combined total instead of adding rows. The five largest shared dependencies show their own NAR sizes and the generations that reference them directly or indirectly. Package names and generation numbers stay in your terminal. Other profiles, development shells and build results may still retain even the “Only here” paths. This report does not remove anything or predict freed space.
+
+## Refresh a single folder
+
+Choose a new database outside the folder. Repeat the first command whenever you want to refresh it.
+
+```sh
+nix run .#scan -- --incremental --root "$HOME/Downloads" --db "$HOME/downloads-refresh.sqlite3" --max-db-mib 1024
+nix run . -- --db "$HOME/downloads-refresh.sqlite3" --port 8767
+```
+
+Open http://127.0.0.1:8767/. This mode rechecks every entry, including files inside unchanged directories. It writes changed metadata and drops obsolete index rows in one transaction. It never moves or removes files. Unchanged files retain their review IDs. Changed or renamed files need fresh decisions.
+
+The main database has a size cap. Allow additional space for the rollback journal and temporary visited IDs. Readers may briefly block during a refresh. If interrupted or over budget, rerun the command after correcting the problem. SQLite recovers the previous committed inventory. A failed first pass has no completed inventory. Directory changes during a walk can still affect results.
+
+Use one readable root on the same host. A different root, a replaced root, or an existing full-scan database requires a separate index. To roll back, stop refreshing and reopen your original inventory. Do not run older scanners against an incremental database.
