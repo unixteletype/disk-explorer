@@ -45,9 +45,19 @@ class Integration(unittest.TestCase):
             with self.assertRaises(sqlite3.OperationalError):
                 db.execute('DELETE FROM entries')
 
+    def test_review(self):
+        with closing(web.connect(self.db)) as db:
+            rows = web.load(db, section='review')['rows']
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]['plan_bytes'], 0)
+            self.assertEqual(rows[0]['group'], 'other')
+        self.assertEqual(web.review_group(str(Path.home()/'Downloads'/'file.iso')), 'downloads')
+        self.assertEqual(web.review_group(str(Path.home()/'Library'/'assets')), 'other')
+        self.assertEqual(web.review_group('/nix/store/package'), 'other')
+
     def test_dashboard_views(self):
         with closing(web.connect(self.db)) as db:
-            for section in ('overview', 'browse', 'files', 'details'):
+            for section in ('overview', 'browse', 'files', 'review', 'details'):
                 self.assertEqual(web.load(db, section=section)['section'], section)
             root = db.execute('SELECT id FROM entries WHERE parent_id IS NULL').fetchone()[0]
             self.assertEqual(web.load(db, folder=root, section='browse')['total'], 3)
@@ -66,7 +76,7 @@ class Integration(unittest.TestCase):
         django.setup()
         template = Engine().from_string(web.TEMPLATE)
         with closing(web.connect(self.db)) as db:
-            for section in ('overview', 'browse', 'files', 'details'):
+            for section in ('overview', 'browse', 'files', 'review', 'details'):
                 self.assertIn('Storage', template.render(Context(web.load(db, section=section))))
 
 if __name__ == '__main__':
