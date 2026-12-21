@@ -2,6 +2,9 @@
 """Local, read-only Django viewer for disk-index.py's SQLite database."""
 import argparse
 import hashlib
+import json
+import os
+from collections import Counter
 from datetime import datetime
 from contextlib import closing
 from pathlib import Path
@@ -257,13 +260,76 @@ def store_summary():
     ])
 
 
+def generation_report(profiles=Path('/nix/var/nix/profiles')):
+    roots = {}
+    for link in profiles.glob('system-*-link'):
+        number = link.name[7:-5]
+        if number.isdigit() and link.is_symlink():
+            root = link.resolve(strict=True)
+            if root.parent != Path('/nix/store'):
+                raise ValueError
+            roots[int(number)] = str(root)
+    if not roots:
+        raise ValueError
+    current = os.readlink(profiles / 'system') if (profiles / 'system').is_symlink() else ''
+    result = subprocess.run(
+        ['nix', 'path-info', '--store', 'daemon', '--json', '--recursive',
+         *sorted(set(roots.values()))], check=True, timeout=300,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    graph = json.loads(result.stdout)
+    return compare_generations(roots, graph, Path(current).name)
+
+
+def compare_generations(roots, graph, current):
+    def closure(root):
+        seen, todo = set(), [root]
+        while todo:
+            path = todo.pop()
+            if path not in seen:
+                seen.add(path)
+                todo.extend(graph[path]['references'])
+        return seen
+
+    closures = {n: closure(root) for n, root in roots.items()}
+    counts = Counter(path for paths in closures.values() for path in paths)
+    sizes = {p: graph[p]['narSize'] for p in counts}
+    lines = ['System generations · NAR estimates',
+             'Generation | Reachable | Shared | Only here | Direct references']
+    for n in sorted(roots, reverse=True):
+        paths = closures[n]
+        total = sum(sizes[p] for p in paths)
+        unique = sum(sizes[p] for p in paths if counts[p] == 1)
+        refs = len(set(graph[roots[n]]['references']) - {roots[n]})
+        label = ' (profile)' if current == f'system-{n}-link' else ''
+        lines.append(f'{n}{label} | {human(total)} | {human(total-unique)} | {human(unique)} | {refs}')
+    lines.append(f'Combined, counted once: {human(sum(sizes.values()))}')
+    shared = [p for p in counts if counts[p] > 1 and p not in roots.values()]
+    if shared:
+        lines.append('Largest shared dependencies by own size')
+        for path in sorted(shared, key=lambda p: (-sizes[p], p))[:5]:
+            name = Path(path).name.partition('-')[2]
+            lines.append(f'{name} · {human(sizes[path])} · {counts[path]} generations')
+    lines.append('Only here compares system generations only. Other roots can retain these paths.')
+    lines.append('These sizes do not predict space recovered. No changes made.')
+    return '\n'.join(lines)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--db',default='~/disk-index-v2.sqlite3')
     p.add_argument('--port',type=int,default=8766)
-    p.add_argument('--store-summary', action='store_true',
+    reports = p.add_mutually_exclusive_group()
+    reports.add_argument('--generations', action='store_true',
+                         help='Compare system generation dependencies and exit')
+    reports.add_argument('--store-summary', action='store_true',
                    help='Report local Nix store estimates and exit without opening an index')
     args=p.parse_args()
+    if args.generations:
+        try:
+            print(generation_report())
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+            p.exit(1, 'Generation report unavailable. Check system profiles and local Nix access.\n')
+        return
     if args.store_summary:
         try:
             print(store_summary())
