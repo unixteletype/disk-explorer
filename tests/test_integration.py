@@ -45,6 +45,33 @@ class Integration(unittest.TestCase):
             with self.assertRaises(sqlite3.OperationalError):
                 db.execute('DELETE FROM entries')
 
+    def test_overview_skips_unrelated_descendants(self):
+        with closing(web.connect(self.db)) as source, closing(sqlite3.connect(':memory:')) as db:
+            source.backup(db)
+            db.row_factory = sqlite3.Row
+            root = db.execute('SELECT id FROM entries WHERE parent_id IS NULL').fetchone()[0]
+            folder = db.execute("SELECT id FROM entries WHERE parent_id=? AND kind='directory'", (root,)).fetchone()[0]
+            db.execute('UPDATE entries SET tree_bytes=10 WHERE id=?', (folder,))
+            # Many higher-ranked descendants should not make either overview query scan the tree.
+            db.execute("""
+                WITH RECURSIVE numbers(n) AS (
+                    VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n<50000
+                )
+                INSERT INTO entries
+                SELECT NULL,1,?,'/nested/'||n,x'00','directory','0','0',0,0,0,1,
+                       0,0,0,n+100,0,0,NULL,'scanned' FROM numbers
+            """, (folder,))
+            db.execute('PRAGMA query_only=ON')
+            db.set_progress_handler(lambda: 1, 5000)
+            data = web.load(db)
+            self.assertEqual(data['root'], root)
+            self.assertEqual([r['id'] for r in data['highlights']], [folder])
+            db.set_progress_handler(None, 0)
+            db.execute('PRAGMA query_only=OFF')
+            db.execute('DROP INDEX entries_parent')
+            db.execute('PRAGMA query_only=ON')
+            self.assertEqual(web.load(db), data)
+
     def test_review(self):
         with closing(web.connect(self.db)) as db:
             rows = web.load(db, section='review')['rows']
