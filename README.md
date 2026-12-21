@@ -81,3 +81,5 @@ Use one readable root on the same host. A different root, a replaced root, or an
 ## Start at login
 
 [Optional Home Manager integration](docs/user-services.md) provides a launchd agent on macOS and a systemd user service on Linux. Both are disabled by default and use an existing index.
+
+[Verified delivery](docs/delivery.md) is a separate opt-in for native CI users. The default viewer remains pinned. Use `--version` or the loopback `/healthz` endpoint to check its revision.
