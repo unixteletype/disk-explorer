@@ -97,10 +97,25 @@ def load(db, folder=None, page=1, section='overview'):
             r['bar'] = round(100*(r['value'] or 0)/maximum, 1) if maximum else 0
         return rows
     if section == 'overview':
-        root = db.execute("SELECT id FROM entries WHERE scan_id=? AND parent_id IS NULL ORDER BY CASE path WHEN '/System/Volumes/Data' THEN 0 WHEN '/' THEN 1 ELSE 2 END,id LIMIT 1", (sid,)).fetchone()
+        # SQLite may otherwise walk the entire scan in size order. Older
+        # inventories without the parent index still use their default plan.
+        source = 'entries'
+        if any(row[1] == 'entries_parent' for row in db.execute('PRAGMA index_list(entries)')):
+            source = 'entries INDEXED BY entries_parent'
+        root = db.execute(f"""
+            SELECT id FROM {source} WHERE scan_id=? AND parent_id IS NULL
+            ORDER BY CASE path WHEN '/System/Volumes/Data' THEN 0
+                               WHEN '/' THEN 1 ELSE 2 END, id LIMIT 1
+        """, (sid,)).fetchone()
         data['root'] = root[0] if root else None
-        # Only finalized, nonzero directory totals; avoid presenting an unfinished tree as complete.
-        data['highlights'] = bars([item(r) for r in db.execute('SELECT '+cols+" FROM entries WHERE scan_id=? AND parent_id=? AND kind='directory' AND tree_bytes>0 ORDER BY tree_bytes DESC LIMIT 5", (sid,root[0]))]) if root else []
+        data['highlights'] = []
+        if root:
+            rows = db.execute(f"""
+                SELECT {cols} FROM {source}
+                WHERE scan_id=? AND parent_id=? AND kind='directory' AND tree_bytes>0
+                ORDER BY tree_bytes DESC, id LIMIT 5
+            """, (sid, root[0]))
+            data['highlights'] = bars([item(r) for r in rows])
         layout(data['highlights'])
     elif section == 'browse':
         current = None

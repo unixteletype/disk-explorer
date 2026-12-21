@@ -5,3 +5,17 @@ The Mac fetches trusted main commits and sends their Git history to the Victus o
 Keep databases and diagnostics outside the checkout. Review main before merging. To test locally run `nix flake check --no-update-lock-file` and `nix build --no-update-lock-file`.
 
 Inspect ~/.local/state/native-ci/disk-explorer/status and build.log. The result link retains the latest successful package. Revert the commit to rebuild a previous version. No worker launches the application or migrates its database. See [worker operations](https://github.com/unixteletype/nixos/blob/main/docs/native-ci.md).
+
+## Merge from the CLI
+
+Use the authenticated GitHub CLI for authorized merges. Review the diff and verify the trusted branch on both native systems. Record the reviewed commit locally and compare it with GitHub before merging.
+
+```sh
+reviewed=$(git rev-parse HEAD)
+gh pr view "$pr" --json baseRefName,headRefOid,reviewDecision,mergeStateStatus
+gh pr merge "$pr" --merge --match-head-commit "$reviewed"
+merged=$(gh pr view "$pr" --json mergeCommit --jq .mergeCommit.oid)
+gh api "repos/unixteletype/disk-explorer/commits/$merged/status" --jq '.statuses[] | [.context,.state]'
+```
+
+Set `pr` to the reviewed PR number. Respect required reviews and checks. A self-review comment does not constitute independent approval. If the base changes, review and verify the new integration before merging. Confirm both native contexts and local worker records for the exact merge commit before closing the issue. Keep the issue in progress if either worker fails.
