@@ -6,6 +6,7 @@ from datetime import datetime
 from contextlib import closing
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 
 
@@ -223,11 +224,48 @@ update();
 {% elif section == 'files' %}<p class="note">Largest 50 indexed files by accounted disk space.{% if partial %} Results are incomplete.{% endif %}</p><section class="panel">{% for r in rows %}<div class="row"><div><div class="name">{{r.name}}</div><div class="track" aria-hidden="true"><div class="fill" style="width:{{r.bar}}%"></div></div></div><div class="size">{{r.size}}</div><details><summary>File information</summary><p class="path">{{r.path}}</p><p class="caption">Allocated {{r.allocated}} · Logical {{r.logical}}</p>{% if r.parent_id %}<a href="/?section=browse&amp;folder={{r.parent_id}}">Show containing folder ›</a>{% endif %}</details></div>{% empty %}<p class="empty">No indexed files yet.</p>{% endfor %}</section>
 {% elif section == 'details' %}<section class="panel"><h2>Scan {{scan.id}}</h2><div class="stats"><div><div class="eyebrow">Entries</div><div class="stat">{{count}}</div></div><div><div class="eyebrow">Accounted storage</div><div class="stat">{{size}}</div></div><div><div class="eyebrow">Recorded errors</div><div class="stat">{{errors}}</div></div></div><p class="caption">Hard links are counted once. Snapshots, shared blocks, skipped paths and scan timing can affect totals.</p>{% if errors %}<details><summary>Show first 30 errors</summary>{% for e in sample_errors %}<p class="path">{{e.path}} · {{e.message}}</p>{% endfor %}</details>{% endif %}</section><section class="panel"><h2>Mounted volumes</h2><p class="note">Recorded at scan start. APFS volumes may share capacity; do not add their totals.</p>{% for v in vols %}<div class="vol"><strong>{{v.mount}}</strong><div class="caption">{{v.free}} available · {{v.total}} capacity · {{v.used}} volume used</div><div class="path">{{v.source}}</div></div>{% empty %}<p class="empty">No volume information.</p>{% endfor %}</section>{% endif %}</main></div></body></html>'''
 
+def store_summary():
+    """Estimate NAR sizes without traversing overlapping closures."""
+    def query(*args):
+        return subprocess.run(
+            [*args, '--store', 'daemon'], check=True, timeout=300,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        ).stdout.splitlines()
+
+    sizes = {}
+    for line in query('nix', 'path-info', '--all', '--size'):
+        path, size = line.split()
+        if not size.isdigit() or path in sizes:
+            raise ValueError
+        sizes[path] = int(size)
+    # --print-dead selects the listing operation. Never invoke bare --gc.
+    dead = set(query('nix-store', '--gc', '--print-dead'))
+    if not dead.issubset(sizes):
+        raise ValueError
+    total = sum(sizes.values())
+    unused = sum(sizes[path] for path in dead)
+    return '\n'.join([
+        'Local Nix store · estimated NAR sizes',
+        f'Total: {human(total)} ({len(sizes):,} paths)',
+        f'Live: {human(total - unused)} ({len(sizes) - len(dead):,} paths)',
+        f'Potentially reclaimable: {human(unused)} ({len(dead):,} dead paths)',
+        'Not a disk space guarantee. Shared files, compression and changing roots affect recovery.',
+    ])
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--db',default='~/disk-index-v2.sqlite3')
     p.add_argument('--port',type=int,default=8766)
+    p.add_argument('--store-summary', action='store_true',
+                   help='Report local Nix store estimates and exit without opening an index')
     args=p.parse_args()
+    if args.store_summary:
+        try:
+            print(store_summary())
+        except (OSError, subprocess.SubprocessError, ValueError):
+            p.exit(1, 'Store report unavailable. Check local Nix and daemon access, then retry when idle.\n')
+        return
     if not Path(args.db).expanduser().is_file():
         p.error('SQLite index not found; run disk-index.py first')
     from django.conf import settings
