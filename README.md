@@ -26,6 +26,12 @@ nix flake check
 nix build
 ```
 
-Bootstrap remote repo and project after generating/reviewing the lock and committing. See `scripts/bootstrap-github.sh`. It creates a private repository if absent; requires existing GitHub login and Projects authorization. It does not install services or alter system configuration.
+## Review files
 
-See ROADMAP.md and docs/ci.md. Native macOS and NixOS verification is still pending. APFS snapshots, shared blocks, permissions and concurrent filesystem changes limit disk accounting accuracy.
+Open [Review](http://127.0.0.1:8766/?section=review) to plan what to keep, archive or consider removing. The queue starts with personal folders among the 200 largest files by accounted space. Other locations are inspect-only. The modification date does not indicate when a file was last used.
+
+Choices are stored per scan in this browser using entry IDs. Use the same browser, hostname and port to resume. Replacing an index or switching scans can reset the visible choices. No action moves or deletes a file. Clear site data to forget choices.
+
+Totals exclude multi-link entries. Verify files and backups before acting. Shared blocks, skipped paths, snapshots and changes since the scan affect recoverable space.
+
+See [native builds and rollback](docs/ci.md) and [roadmap](ROADMAP.md).

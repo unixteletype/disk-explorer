@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Local, read-only Django viewer for disk-index.py's SQLite database."""
 import argparse
+import hashlib
+from datetime import datetime
 from contextlib import closing
 from pathlib import Path
 import sqlite3
@@ -22,6 +24,16 @@ def human(n):
         if abs(n) < 1024 or unit == 'PiB':
             return f'{n:,.1f} {unit}' if unit != 'B' else f'{n:,.0f} B'
         n /= 1024
+
+
+def review_group(path):
+    path = Path(path.removeprefix('/System/Volumes/Data'))
+    for home in (Path.home(), Path('/Users') / Path.home().name):
+        if path.is_relative_to(home):
+            folder = path.relative_to(home).parts[0]
+            if folder in ('Downloads', 'Movies', 'Desktop', 'Documents', 'Music', 'Pictures', 'Videos'):
+                return folder.lower()
+    return 'other'
 
 
 def load(db, folder=None, page=1, section='overview'):
@@ -74,6 +86,16 @@ def load(db, folder=None, page=1, section='overview'):
         pages = max(1,(total+49)//50); page=min(max(1,page),pages)
         rows = db.execute('SELECT '+cols+' FROM entries WHERE '+clause+' ORDER BY (tree_bytes IS NULL AND kind=\'directory\') DESC,coalesce(tree_bytes,accounted_bytes) DESC,id LIMIT 50 OFFSET ?', (*params,(page-1)*50))
         data.update(current=item(current) if current else None, rows=bars([item(r) for r in rows]),folder=folder,page=page,pages=pages,prev=page-1,next=page+1,total=total)
+    elif section == 'review':
+        rows = db.execute("SELECT "+cols+",mtime_ns,nlink FROM entries WHERE scan_id=? AND kind='file' AND accounted_bytes>0 ORDER BY accounted_bytes DESC LIMIT 200", (sid,))
+        data['rows'] = []
+        data['scan_date'] = datetime.fromtimestamp(scan['started_at']).strftime('%d %b %Y')
+        for row in rows:
+            r = item(row)
+            r.update(group=review_group(r['path']), parent=str(Path(r['path']).parent),
+                     modified=datetime.fromtimestamp(r['mtime_ns']/1e9).strftime('%d %b %Y'),
+                     plan_bytes=r['accounted_bytes'] if r['nlink']==1 else 0)
+            data['rows'].append(r)
     elif section == 'files':
         # Indexed ordering: no unbounded full-table sort.
         rows=db.execute('SELECT '+cols+" FROM entries WHERE scan_id=? AND kind='file' ORDER BY accounted_bytes DESC LIMIT 50",(sid,))
@@ -91,13 +113,71 @@ TEMPLATE = '''<!doctype html>
 @media(prefers-color-scheme:dark){:root{--bg:#18181a;--panel:#242426;--ink:#f5f5f7;--muted:#b3b3ba;--line:#414145;--accent:#79b8ff;--track:#414145;--soft:#283e55;--warn:#ffce81}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink)}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}a:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:4px;border-radius:4px}.shell{display:grid;grid-template-columns:218px minmax(0,1fr);min-height:100vh}.sidebar{padding:34px 16px;position:sticky;top:0;height:100vh;border-right:1px solid var(--line)}.brand{font-size:17px;font-weight:650;letter-spacing:-.4px;margin:0 12px 34px}.brandmark{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--soft);color:var(--accent);margin-right:7px}.nav a{display:block;color:var(--ink);padding:10px 12px;margin:4px 0;border-radius:8px}.nav a[aria-current=page]{background:var(--soft);color:var(--accent);font-weight:600}.nav a:hover{text-decoration:none;background:var(--soft)}.local{position:absolute;bottom:26px;left:28px;font-size:12px;color:var(--muted)}main{width:100%;max-width:1000px;padding:48px 48px 70px;margin:0 auto;min-width:0}.top{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:28px}h1{font-size:32px;letter-spacing:-1.3px;line-height:1.2;margin:0;font-weight:650}h2{font-size:19px;letter-spacing:-.4px;margin:0 0 14px;font-weight:650}.status{font-size:13px;color:var(--muted);display:flex;gap:12px;align-items:center;flex-wrap:wrap}.status .warning{color:var(--warn)}.panel{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:26px;margin-bottom:26px}.eyebrow{color:var(--muted);font-size:14px}.hero{font-size:clamp(34px,6vw,57px);line-height:1.1;letter-spacing:-2.5px;font-weight:650;margin:10px 0 20px;font-variant-numeric:tabular-nums}.hero span{font-size:20px;letter-spacing:-.5px;font-weight:500;color:var(--muted)}.capacity{display:flex;height:14px;background:var(--track);border-radius:8px;overflow:hidden;margin:18px 0 10px}.capacity .free{background:var(--accent);height:100%;margin-left:auto}.caption{color:var(--muted);font-size:13px}.capacitylabels{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.headrow{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.headrow a{font-size:13px}.row{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:14px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line)}.row:last-child{border-bottom:0}.name{font-weight:550;overflow-wrap:anywhere}.size{text-align:right;font-variant-numeric:tabular-nums;white-space:normal}.track{height:5px;background:var(--track);border-radius:5px;margin-top:7px;overflow:hidden}.fill{height:100%;background:var(--accent);border-radius:5px}.note{color:var(--muted);margin:0 0 20px;font-size:14px}.path{overflow-wrap:anywhere;color:var(--muted);font-size:12px}.crumb{margin-bottom:18px;display:flex;gap:16px;flex-wrap:wrap}.pager{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:20px}.row details{grid-column:1/-1;margin-top:-7px}.row details summary{font-size:12px;color:var(--muted);cursor:pointer}.row details p{margin:6px 0}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:20px}.stat{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}.vol{padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.vol:last-child{border:0}details summary{cursor:pointer}summary:hover{color:var(--accent)}.empty{padding:24px 0;color:var(--muted)}
 @media(max-width:720px){.shell{display:block}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:14px 16px}.brand{margin:0 0 10px}.nav{display:flex;flex-wrap:wrap;gap:4px}.nav a{margin:0;padding:8px 10px}.local{display:none}main{padding:24px 16px 40px}.panel{padding:19px}.top{align-items:flex-start;flex-direction:column;gap:8px}.row{grid-template-columns:minmax(0,1fr) 95px}.hero{letter-spacing:-1.5px}}
-</style></head><body><div class="shell"><aside class="sidebar"><div class="brand"><span class="brandmark" aria-hidden="true">▤</span>Storage</div><nav class="nav" aria-label="Main navigation"><a href="/" {% if section == 'overview' %}aria-current="page"{% endif %}>Overview</a><a href="/?section=browse" {% if section == 'browse' %}aria-current="page"{% endif %}>Browse</a><a href="/?section=files" {% if section == 'files' %}aria-current="page"{% endif %}>Large files</a><a href="/?section=details" {% if section == 'details' %}aria-current="page"{% endif %}>Details</a></nav><div class="local">Local · Read only</div></aside><main>
-<header class="top"><h1>{% if section == 'browse' %}Browse{% elif section == 'files' %}Large files{% elif section == 'details' %}Details{% else %}Storage overview{% endif %}</h1>{% if scan %}<div class="status"><span {% if scan.status == 'failed' %}class="warning"{% endif %}>{{status_label}}</span><a href="?section={{section}}{% if folder %}&amp;folder={{folder}}{% endif %}{% if page %}&amp;page={{page}}{% endif %}">Refresh</a></div>{% endif %}</header>
+.filters,.decide{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.decide{grid-column:1/-1;font-size:13px}.choice[hidden]{display:none}select{font:inherit;color:var(--ink);background:var(--bg);padding:7px 10px;border:1px solid var(--line);border-radius:8px}.filters label{font-size:14px}.choice .path{margin:3px 0}.choice .size{font-weight:600}
+</style></head><body><div class="shell"><aside class="sidebar"><div class="brand"><span class="brandmark" aria-hidden="true">▤</span>Storage</div><nav class="nav" aria-label="Main navigation"><a href="/" {% if section == 'overview' %}aria-current="page"{% endif %}>Overview</a><a href="/?section=review" {% if section == 'review' %}aria-current="page"{% endif %}>Review</a><a href="/?section=browse" {% if section == 'browse' %}aria-current="page"{% endif %}>Browse</a><a href="/?section=files" {% if section == 'files' %}aria-current="page"{% endif %}>Large files</a><a href="/?section=details" {% if section == 'details' %}aria-current="page"{% endif %}>Details</a></nav><div class="local">Local · Read only</div></aside><main>
+<header class="top"><h1>{% if section == 'review' %}Review files{% elif section == 'browse' %}Browse{% elif section == 'files' %}Large files{% elif section == 'details' %}Details{% else %}Storage overview{% endif %}</h1>{% if scan %}<div class="status"><span {% if scan.status == 'failed' %}class="warning"{% endif %}>{{status_label}}</span><a href="?section={{section}}{% if folder %}&amp;folder={{folder}}{% endif %}{% if page %}&amp;page={{page}}{% endif %}">Refresh</a></div>{% endif %}</header>
 {% if not scan %}<section class="panel"><h2>No scan yet</h2><p class="note">Run the filesystem scanner to see your storage here.</p></section>{% elif section == 'overview' %}
 {% if primary %}<section class="panel" aria-label="Storage capacity"><div class="eyebrow">Available at scan start</div><div class="hero">{{primary.free}} <span>of {{primary.total}}</span></div><div class="capacity" role="img" aria-label="{{primary.available_percent}} percent available"><div class="free" style="width:{{primary.available_percent}}%"></div></div><div class="capacitylabels caption"><span>Not available</span><span>Available · {{primary.available_percent}}%</span></div></section>{% else %}<section class="panel"><p class="note">Storage capacity is not available yet.</p></section>{% endif %}
 <section class="panel"><div class="headrow"><h2>Largest folders</h2><a href="/?section=browse{% if root %}&amp;folder={{root}}{% endif %}">Browse all ›</a></div>{% if partial %}<p class="note">Only folders with saved totals are shown.</p>{% endif %}{% for r in highlights %}<div class="row"><div><a class="name" href="/?section=browse&amp;folder={{r.id}}">{{r.name}}</a>{% if r.incomplete %} <span class="caption">· Partial</span>{% endif %}<div class="track" aria-hidden="true"><div class="fill" style="width:{{r.bar}}%"></div></div></div><div class="size">{{r.size}}</div></div>{% empty %}<p class="empty">{% if scan.status == 'running' %}Folder sizes will appear as scanning progresses.{% else %}No finalized folder sizes in this root.{% endif %}</p>{% endfor %}</section>
 {% elif section == 'browse' %}<div class="crumb"><a href="/?section=browse">All roots</a>{% if current %}<a href="/?section=browse{% if current.parent_id %}&amp;folder={{current.parent_id}}{% endif %}">‹ Parent</a>{% endif %}</div><section class="panel"><h2>{% if current %}{{current.name}}{% else %}Volumes and roots{% endif %}</h2>{% if current %}<p class="path">{{current.path}}</p>{% endif %}{% if partial %}<p class="note">Saved results only. Some folders are unfinished.</p>{% endif %}
 {% for r in rows %}<div class="row"><div>{% if r.kind == 'directory' %}<a class="name" href="/?section=browse&amp;folder={{r.id}}">{{r.name}} ›</a>{% else %}<span class="name">{{r.name}}</span>{% endif %}{% if r.incomplete and r.value != None %} <span class="caption">· Partial</span>{% endif %}{% if r.value != None %}<div class="track" aria-hidden="true"><div class="fill" style="width:{{r.bar}}%"></div></div>{% endif %}</div><div class="size">{{r.size}}</div><details><summary>File information</summary><p class="path">{{r.path}}</p><p class="caption">{{r.kind}} · Allocated {{r.allocated}} · Logical {{r.logical}} · {{r.traversal}}</p></details></div>{% empty %}<p class="empty">No saved entries here.</p>{% endfor %}<div class="pager caption"><span>{% if page > 1 %}<a href="?section=browse{% if folder %}&amp;folder={{folder}}{% endif %}&amp;page={{prev}}">‹ Previous</a>{% endif %}</span><span>Page {{page}} of {{pages}}</span><span>{% if page < pages %}<a href="?section=browse{% if folder %}&amp;folder={{folder}}{% endif %}&amp;page={{next}}">Next ›</a>{% endif %}</span></div></section>
+{% elif section == 'review' %}
+<p class="note">Largest 200 files with recorded disk usage · {{scan_date}}{% if partial or scan.status == 'complete_with_errors' %} · Incomplete scan{% endif %}</p>
+<section class="panel">
+<div class="stats" aria-live="polite">
+<div><div class="eyebrow">Reviewed</div><div class="stat" id="progress"></div></div>
+<div><div class="eyebrow">Archive</div><div class="stat" id="archive"></div></div>
+<div><div class="eyebrow">Consider removing</div><div class="stat" id="remove"></div></div>
+</div>
+<p class="caption">Planning only. Nothing is moved or deleted. Totals cover all filters and exclude hard-linked files. Shared blocks and snapshots can reduce space recovered.</p>
+<div class="filters">
+<label>Location <select id="scope"><option value="personal">Personal folders</option><option value="downloads">Downloads</option><option value="movies">Movies</option><option value="all">All locations</option></select></label>
+<label>Decision <select id="filter"><option value="all">All decisions</option><option value="later">Undecided</option><option value="keep">Keep</option><option value="archive">Archive</option><option value="remove">Consider removing</option></select></label></div>
+<p id="privacy" class="caption">Decisions stay in this browser for this scan. Check your backup before removing anything.</p>
+</section>
+<section class="panel"><div class="headrow"><h2>Review queue</h2><span class="caption" id="count"></span></div>
+{% for r in rows %}
+<article class="row choice" data-key="{{r.id}}" data-group="{{r.group}}" data-bytes="{{r.plan_bytes}}">
+<div><div class="name">{{r.name}}</div><div class="path">{{r.parent}}</div><div class="caption">Modified {{r.modified}}{% if r.nlink > 1 %} · {{r.nlink}} hard links{% endif %}</div></div>
+<div class="size">{{r.size}}</div>
+<div class="decide">{% if r.group == 'other' %}<span class="caption">Outside personal folders · Inspect only</span>{% else %}
+<select aria-label="Decision for {{r.name}}"><option value="later">Undecided</option><option value="keep">Keep</option><option value="archive">Archive</option><option value="remove">Consider removing</option></select>{% endif %}
+{% if r.parent_id %}<a href="?section=browse&amp;folder={{r.parent_id}}">Show folder ›</a>{% endif %}</div>
+</article>{% endfor %}
+<p class="empty" id="empty">No matches. Try another location or decision.</p></section>
+<script nonce="{{nonce}}">
+const el = id => document.getElementById(id);
+const rows = [...document.querySelectorAll('.choice')];
+const key = row => 'storage-v1-{{inventory}}-' + row.dataset.key;
+function unavailable(){el('privacy').textContent='Browser storage unavailable. Decisions last only until you leave this page.'}
+function size(n){return n >= 2**30 ? (n/2**30).toFixed(1)+' GiB' : (n/2**20).toFixed(1)+' MiB'}
+function update(){
+  let shown=0, reviewed=0, total=0, archive=0, remove=0;
+  for(const row of rows){
+    const choice=row.querySelector('select')?.value;
+    const group=row.dataset.group, scope=el('scope').value, filter=el('filter').value;
+    if(choice) total++;
+    if(choice && choice!=='later') reviewed++;
+    if(choice==='archive') archive+=Number(row.dataset.bytes);
+    if(choice==='remove') remove+=Number(row.dataset.bytes);
+    row.hidden=!((scope==='all'||scope===group||(scope==='personal'&&group!=='other'))&&(filter==='all'||filter===choice));
+    if(!row.hidden) shown++;
+  }
+  el('empty').hidden=!!shown;
+  el('count').textContent=shown+' shown';
+  el('progress').textContent=reviewed+' / '+total;
+  el('archive').textContent=size(archive);
+  el('remove').textContent=size(remove);
+}
+for(const row of rows){
+  const select=row.querySelector('select');
+  if(!select) continue;
+  try{const saved=localStorage.getItem(key(row)); if(['keep','archive','remove','later'].includes(saved)) select.value=saved}catch{unavailable()}
+  select.onchange=()=>{try{localStorage.setItem(key(row),select.value)}catch{unavailable()} update()};
+}
+el('scope').onchange=el('filter').onchange=update;
+update();
+</script>
 {% elif section == 'files' %}<p class="note">Largest 50 indexed files by accounted disk space.{% if partial %} Results are incomplete.{% endif %}</p><section class="panel">{% for r in rows %}<div class="row"><div><div class="name">{{r.name}}</div><div class="track" aria-hidden="true"><div class="fill" style="width:{{r.bar}}%"></div></div></div><div class="size">{{r.size}}</div><details><summary>File information</summary><p class="path">{{r.path}}</p><p class="caption">Allocated {{r.allocated}} · Logical {{r.logical}}</p>{% if r.parent_id %}<a href="/?section=browse&amp;folder={{r.parent_id}}">Show containing folder ›</a>{% endif %}</details></div>{% empty %}<p class="empty">No indexed files yet.</p>{% endfor %}</section>
 {% elif section == 'details' %}<section class="panel"><h2>Scan {{scan.id}}</h2><div class="stats"><div><div class="eyebrow">Entries</div><div class="stat">{{count}}</div></div><div><div class="eyebrow">Accounted storage</div><div class="stat">{{size}}</div></div><div><div class="eyebrow">Recorded errors</div><div class="stat">{{errors}}</div></div></div><p class="caption">Hard links are counted once. Snapshots, shared blocks, skipped paths and scan timing can affect totals.</p>{% if errors %}<details><summary>Show first 30 errors</summary>{% for e in sample_errors %}<p class="path">{{e.path}} · {{e.message}}</p>{% endfor %}</details>{% endif %}</section><section class="panel"><h2>Mounted volumes</h2><p class="note">Recorded at scan start. APFS volumes may share capacity; do not add their totals.</p>{% for v in vols %}<div class="vol"><strong>{{v.mount}}</strong><div class="caption">{{v.free}} available · {{v.total}} capacity · {{v.used}} volume used</div><div class="path">{{v.source}}</div></div>{% empty %}<p class="empty">No volume information.</p>{% endfor %}</section>{% endif %}</main></div></body></html>'''
 
@@ -124,7 +204,7 @@ def main():
             folder=int(request.GET['folder']) if 'folder' in request.GET else None
             page=int(request.GET.get('page',1))
             section=request.GET.get('section','browse' if folder is not None else 'overview')
-            if section not in ('overview','browse','files','details'):
+            if section not in ('overview','browse','files','details','review'):
                 raise ValueError
             if (folder is not None and not 0 < folder < 2**63) or not 0 < page < 2**63:
                 raise ValueError
@@ -138,9 +218,13 @@ def main():
             return HttpResponseNotFound('Folder not found')
         except sqlite3.Error:
             return HttpResponse('Index unavailable or incompatible. Retry after the scan completes.',status=503)
+        nonce = secrets.token_hex(16)
+        if section == 'review' and data.get('scan'):
+            identity = (str(Path(args.db).expanduser().resolve()), data['scan']['id'], data['scan']['started_at'])
+            data.update(nonce=nonce, inventory=hashlib.sha256(repr(identity).encode()).hexdigest())
         response=HttpResponse(template.render(Context(data)))
         response['Cache-Control']='no-store'
-        response['Content-Security-Policy']="default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+        response['Content-Security-Policy']=f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
         return response
     globals()['urlpatterns']=[path('',view)]
     import django
