@@ -11,10 +11,11 @@ Goal: understand storage without exposing unnecessary complexity.
 | v0.9 | System integration | User-level launchd/systemd, rollback, native verification |
 | v1.0 | Stable release | Tested on both platforms, documented upgrade and recovery |
 
-v0.5 package and native checks verified in #1 and #2. File review shipped in #11. v0.6 merged in #13 with both native workers passing. Current work: v0.7 (#4). Application delivery (#12) follows system integration (#6) and requires tested rollback before v1.0. No deadline is assumed. GitHub issues track individual changes; this file tracks milestone acceptance only.
+v0.5 package and native checks verified in #1 and #2. File review shipped in #11. v0.6 merged in #13 with both native workers passing. Store summary #4 merged in #15 with both native workers passing. Current work: generation analysis (#14). Application delivery (#12) follows system integration (#6) and requires tested rollback before v1.0. No deadline is assumed. GitHub issues track individual changes; this file tracks milestone acceptance only.
 
 ## Decisions
 
 - Keep trusted-main native workers. Reconsider scheduling and caching after measuring demand in unixteletype/nixos#5.
 - Render the overview treemap with server-computed rectangles and native links. Reuse the bounded query and list so small areas have an accessible alternative. This limits the comparison to one level. Revert the UI change to restore the list alone. No schema or index changes are involved.
 - Keep store analysis opt-in at the CLI. Whole-store queries can be slow and must stay outside dashboard requests. Use the existing host Nix installation and local daemon. Revert the report change to remove the option without migrating data.
+- Compare system generations with one recursive Nix metadata query and a visited set per root. Memory scales with the graph and reachable paths per generation. Keep this opt-in and separate from dashboard requests. Revert the generation report change to remove the option without touching profiles or indexes.

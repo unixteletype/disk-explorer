@@ -51,7 +51,7 @@ class Generations(unittest.TestCase):
         self.assertIn('3 (profile) | 50 B | 50 B | 0 B | 1', report)
         self.assertIn('1 | 40 B | 30 B | 10 B | 1', report)
         self.assertIn('Combined, counted once: 60 B', report)
-        self.assertIn('common · 30 B · 3 generations', report)
+        self.assertIn('common · 30 B · generations 1, 2, 3', report)
 
     def test_incomplete_graph(self):
         with self.assertRaises(KeyError):

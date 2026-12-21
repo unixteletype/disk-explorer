@@ -308,8 +308,9 @@ def compare_generations(roots, graph, current):
         lines.append('Largest shared dependencies by own size')
         for path in sorted(shared, key=lambda p: (-sizes[p], p))[:5]:
             name = Path(path).name.partition('-')[2]
-            lines.append(f'{name} · {human(sizes[path])} · {counts[path]} generations')
-    lines.append('Only here compares system generations only. Other roots can retain these paths.')
+            owners = ', '.join(str(n) for n in sorted(closures) if path in closures[n])
+            lines.append(f'{name} · {human(sizes[path])} · generations {owners}')
+    lines.append('“Only here” means unique among listed system generations. Other roots can retain these paths.')
     lines.append('These sizes do not predict space recovered. No changes made.')
     return '\n'.join(lines)
 
