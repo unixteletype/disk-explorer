@@ -334,6 +334,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--db',default='~/disk-index-v2.sqlite3')
     p.add_argument('--port',type=int,default=8766)
+    revision = os.environ.get('DISK_EXPLORER_REVISION', 'unversioned')
+    p.add_argument('--version', action='version', version=revision)
     reports = p.add_mutually_exclusive_group()
     reports.add_argument('--generations', action='store_true',
                          help='Compare system generation dependencies and exit')
@@ -392,7 +394,18 @@ def main():
         response['Cache-Control']='no-store'
         response['Content-Security-Policy']=f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
         return response
-    globals()['urlpatterns']=[path('',view)]
+    def health(request):
+        if request.method not in ('GET', 'HEAD'):
+            return HttpResponse(status=405)
+        try:
+            with closing(connect(args.db)) as db:
+                db.execute('BEGIN')
+                load(db)
+        except (sqlite3.Error, LookupError):
+            return HttpResponse(status=503)
+        return HttpResponse(revision, content_type='text/plain', headers={'Cache-Control': 'no-store'})
+
+    globals()['urlpatterns']=[path('',view), path('healthz', health)]
     import django
     django.setup()
     execute_from_command_line([sys.argv[0],'runserver',f'127.0.0.1:{args.port}','--noreload'])

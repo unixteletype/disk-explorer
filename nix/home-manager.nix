@@ -6,13 +6,24 @@ let
   package = self.packages.${platform.system}.default;
   # Resolve HOME at runtime and quote the filename once for both service managers.
   start = pkgs.writeShellScript "disk-explorer-start" ''
-    exec ${package}/bin/disk-explorer \
+    package=${package}
+    ${lib.optionalString cfg.autoDeploy ''
+      current="$HOME/.local/state/disk-explorer/delivery/current"
+      if [ -L "$current" ]; then package="$current"; fi
+    ''}
+    exec "$package/bin/disk-explorer" \
       --db "$HOME"/${lib.escapeShellArg cfg.database} --port ${toString cfg.port}
+  '';
+  deliver = pkgs.writeShellScript "disk-explorer-deliver" ''
+    export PATH=/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin:/usr/bin:/bin
+    export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+    exec ${pkgs.python3}/bin/python3 ${../src/deliver.py} ${package} ${toString cfg.port}
   '';
 in
 {
   options.services.disk-explorer = {
     enable = lib.mkEnableOption "the local Disk Explorer viewer at login";
+    autoDeploy = lib.mkEnableOption "promotion of verified native CI builds every five minutes";
     database = lib.mkOption {
       type = lib.types.str;
       default = "disk-index-v2.sqlite3";
@@ -41,6 +52,15 @@ in
       };
     };
 
+    launchd.agents.disk-explorer-delivery = lib.mkIf (platform.isDarwin && cfg.autoDeploy) {
+      enable = true;
+      config = {
+        ProgramArguments = [ (toString deliver) ];
+        StartInterval = 300;
+        ProcessType = "Background";
+      };
+    };
+
     systemd.user.services.disk-explorer = lib.mkIf platform.isLinux {
       Unit.Description = "Disk Explorer local viewer";
       Service = {
@@ -50,6 +70,19 @@ in
         StandardError = "null";
       };
       Install.WantedBy = [ "default.target" ];
+    };
+
+    systemd.user.services.disk-explorer-delivery = lib.mkIf (platform.isLinux && cfg.autoDeploy) {
+      Unit.Description = "Promote verified Disk Explorer builds";
+      Service = {
+        Type = "oneshot";
+        ExecStart = toString deliver;
+        TimeoutStartSec = 240;
+      };
+    };
+    systemd.user.timers.disk-explorer-delivery = lib.mkIf (platform.isLinux && cfg.autoDeploy) {
+      Timer = { OnStartupSec = "5min"; OnUnitInactiveSec = "5min"; };
+      Install.WantedBy = [ "timers.target" ];
     };
   };
 }

@@ -19,12 +19,14 @@ let
     database = "Example Folder/index.sqlite3";
     port = 18766;
   };
+  delivery = evaluate { enable = true; autoDeploy = true; };
   cfg = on.config;
   agent = cfg.launchd.agents.disk-explorer.config;
   unit = cfg.systemd.user.services.disk-explorer;
   start = if darwin then builtins.head agent.ProgramArguments else builtins.head unit.Service.ExecStart;
 in
 assert !(off.launchd.agents ? disk-explorer || off.systemd.user.services ? disk-explorer);
+assert !(cfg.launchd.agents ? disk-explorer-delivery || cfg.systemd.user.timers ? disk-explorer-delivery);
 assert if darwin then agent.RunAtLoad && !(cfg.systemd.user.services ? disk-explorer)
        else unit.Install.WantedBy == [ "default.target" ] && !(cfg.launchd.agents ? disk-explorer);
 pkgs.runCommand "disk-explorer-user-service" {} ''
@@ -40,9 +42,13 @@ pkgs.runCommand "disk-explorer-user-service" {} ''
   grep -Fq -- '--port 18766' ${start}
   ${if darwin then ''
     cp ${on.activationPackage}/LaunchAgents/${agent.Label}.plist "$out/viewer.plist"
+    cp ${delivery.activationPackage}/LaunchAgents/org.nix-community.home.disk-explorer-delivery.plist "$out/delivery.plist"
+    grep -q StartInterval "$out/delivery.plist"
     grep -q RunAtLoad "$out/viewer.plist"
   '' else ''
     cp ${on.activationPackage}/home-files/.config/systemd/user/disk-explorer.service "$out/viewer.service"
+    cp ${delivery.activationPackage}/home-files/.config/systemd/user/disk-explorer-delivery.{timer,service} "$out/"
+    grep -q OnUnitInactiveSec "$out/disk-explorer-delivery.timer"
     grep -Fq 'ExecStart=${start}' "$out/viewer.service"
   ''}
 ''
