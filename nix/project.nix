@@ -3,7 +3,7 @@
   perSystem = { pkgs, config, ... }:
     let
       revision = inputs.self.rev or "unversioned";
-      python = pkgs.python3.withPackages (ps: [ ps.django ]);
+      python = pkgs.python3.withPackages (ps: [ ps.django ] ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux ps.tkinter);
       scanner = pkgs.writeShellApplication {
         name = "disk-index";
         runtimeInputs = [ pkgs.coreutils ];
@@ -11,11 +11,12 @@
       };
       web = pkgs.writeShellApplication {
         name = "disk-explorer";
-        text = ''export DISK_EXPLORER_REVISION=${revision}; exec ${python}/bin/python3 ${../src/web.py} "$@"'';
+        runtimeInputs = pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.glib.bin;
+        text = ''export DISK_EXPLORER_REVISION=${revision}; exec ${python}/bin/python3 ${../src}/web.py "$@"'';
       };
     in {
       packages.default = pkgs.symlinkJoin {
-        name = "disk-explorer-1.0.0";
+        name = "disk-explorer-1.1.0";
         paths = [ scanner web ];
         postBuild = ''echo "${revision}" > "$out/revision"'';
         meta.mainProgram = "disk-explorer";

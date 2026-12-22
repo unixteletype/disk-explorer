@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Local, read-only Django viewer for disk-index.py's SQLite database."""
+"""Local Django viewer for disk-index.py's SQLite database."""
 import argparse
 import hashlib
 import json
 import os
+import platform
 from collections import Counter
 from datetime import datetime
 from contextlib import closing
@@ -11,6 +12,8 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+
+import actions
 
 
 def connect(path):
@@ -34,8 +37,8 @@ def review_group(path):
     path = Path(path.removeprefix('/System/Volumes/Data'))
     for home in (Path.home(), Path('/Users') / Path.home().name):
         if path.is_relative_to(home):
-            folder = path.relative_to(home).parts[0]
-            if folder in ('Downloads', 'Movies', 'Desktop', 'Documents', 'Music', 'Pictures', 'Videos'):
+            folder = path.relative_to(home).parts[0] if path != home else ''
+            if folder in actions.PERSONAL:
                 return folder.lower()
     return 'other'
 
@@ -147,7 +150,7 @@ def load(db, folder=None, page=1, section='overview'):
             folder=folder, page=page, pages=pages, prev=page-1, next=page+1, total=total,
         )
     elif section == 'review':
-        rows = db.execute("SELECT "+cols+",mtime_ns,nlink FROM entries WHERE scan_id=? AND kind='file' AND accounted_bytes>0 ORDER BY accounted_bytes DESC LIMIT 200", (sid,))
+        rows = db.execute("SELECT * FROM entries WHERE scan_id=? AND kind='file' AND accounted_bytes>0 ORDER BY accounted_bytes DESC LIMIT 200", (sid,))
         data['rows'] = []
         data['scan_date'] = datetime.fromtimestamp(scan['finished_at'] or scan['started_at']).strftime('%d %b %Y')
         for row in rows:
@@ -174,6 +177,13 @@ TEMPLATE = '''<!doctype html>
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink)}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}a:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:4px;border-radius:4px}.shell{display:grid;grid-template-columns:218px minmax(0,1fr);min-height:100vh}.sidebar{padding:34px 16px;position:sticky;top:0;height:100vh;border-right:1px solid var(--line)}.brand{font-size:17px;font-weight:650;letter-spacing:-.4px;margin:0 12px 34px}.brandmark{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--soft);color:var(--accent);margin-right:7px}.nav a{display:block;color:var(--ink);padding:10px 12px;margin:4px 0;border-radius:8px}.nav a[aria-current=page]{background:var(--soft);color:var(--accent);font-weight:600}.nav a:hover{text-decoration:none;background:var(--soft)}.local{position:absolute;bottom:26px;left:28px;font-size:12px;color:var(--muted)}main{width:100%;max-width:1000px;padding:48px 48px 70px;margin:0 auto;min-width:0}.top{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:28px}h1{font-size:32px;letter-spacing:-1.3px;line-height:1.2;margin:0;font-weight:650}h2{font-size:19px;letter-spacing:-.4px;margin:0 0 14px;font-weight:650}.status{font-size:13px;color:var(--muted);display:flex;gap:12px;align-items:center;flex-wrap:wrap}.status .warning{color:var(--warn)}.panel{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:26px;margin-bottom:26px}.eyebrow{color:var(--muted);font-size:14px}.hero{font-size:clamp(34px,6vw,57px);line-height:1.1;letter-spacing:-2.5px;font-weight:650;margin:10px 0 20px;font-variant-numeric:tabular-nums}.hero span{font-size:20px;letter-spacing:-.5px;font-weight:500;color:var(--muted)}.capacity{display:flex;height:14px;background:var(--track);border-radius:8px;overflow:hidden;margin:18px 0 10px}.capacity .free{background:var(--accent);height:100%;margin-left:auto}.caption{color:var(--muted);font-size:13px}.capacitylabels{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.headrow{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.headrow a{font-size:13px}.row{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:14px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line)}.row:last-child{border-bottom:0}.name{font-weight:550;overflow-wrap:anywhere}.size{text-align:right;font-variant-numeric:tabular-nums;white-space:normal}.track{height:5px;background:var(--track);border-radius:5px;margin-top:7px;overflow:hidden}.fill{height:100%;background:var(--accent);border-radius:5px}.note{color:var(--muted);margin:0 0 20px;font-size:14px}.path{overflow-wrap:anywhere;color:var(--muted);font-size:12px}.crumb{margin-bottom:18px;display:flex;gap:16px;flex-wrap:wrap}.pager{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:20px}.row details{grid-column:1/-1;margin-top:-7px}.row details summary{font-size:12px;color:var(--muted);cursor:pointer}.row details p{margin:6px 0}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:20px}.stat{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}.vol{padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.vol:last-child{border:0}details summary{cursor:pointer}summary:hover{color:var(--accent)}.empty{padding:24px 0;color:var(--muted)}
 @media(max-width:720px){.shell{display:block}.sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:14px 16px}.brand{margin:0 0 10px}.nav{display:flex;flex-wrap:wrap;gap:4px}.nav a{margin:0;padding:8px 10px}.local{display:none}main{padding:24px 16px 40px}.panel{padding:19px}.top{align-items:flex-start;flex-direction:column;gap:8px}.row{grid-template-columns:minmax(0,1fr) 95px}.hero{letter-spacing:-1.5px}}
 .filters,.decide{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.decide{grid-column:1/-1;font-size:13px}.choice[hidden]{display:none}select{font:inherit;color:var(--ink);background:var(--bg);padding:7px 10px;border:1px solid var(--line);border-radius:8px}.filters label{font-size:14px}.choice .path{margin:3px 0}.choice .size{font-weight:600}
+button{font:inherit;cursor:pointer;color:var(--accent);background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:7px 12px}
+button:disabled{opacity:.55;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+#trash{background:#ac2925;color:white}
+.actions{position:sticky;top:0;background:var(--panel);border-bottom:1px solid var(--line);padding:12px 0;z-index:3}
+.actions p{margin:4px 0}
+.pick{accent-color:var(--accent);width:17px;height:17px;vertical-align:middle}
 .map{position:relative;aspect-ratio:2;margin:16px 0}
 .tile{position:absolute;display:grid;place-content:center;grid-template-columns:minmax(0,1fr);text-align:center;overflow:hidden;background:#155b93;color:white;box-shadow:inset 0 0 0 2px var(--panel);border-radius:8px;container-type:size}
 .tile:nth-of-type(2n){background:#14665f}
@@ -185,7 +195,7 @@ TEMPLATE = '''<!doctype html>
 .tile:focus-visible{z-index:1;scroll-margin-block:100px;min-width:32px;min-height:32px;outline-offset:-4px;outline-color:white}
 .tile:hover{text-decoration:underline;filter:brightness(1.1)}
 @media(forced-colors:active){.tile{border:1px solid LinkText}}
-</style></head><body><div class="shell"><aside class="sidebar"><div class="brand"><span class="brandmark" aria-hidden="true">▤</span>Storage</div><nav class="nav" aria-label="Main navigation"><a href="/" {% if section == 'overview' %}aria-current="page"{% endif %}>Overview</a><a href="/?section=review" {% if section == 'review' %}aria-current="page"{% endif %}>Review</a><a href="/?section=browse" {% if section == 'browse' %}aria-current="page"{% endif %}>Browse</a><a href="/?section=files" {% if section == 'files' %}aria-current="page"{% endif %}>Large files</a><a href="/?section=details" {% if section == 'details' %}aria-current="page"{% endif %}>Details</a></nav><div class="local">Local · Read only</div></aside><main>
+</style></head><body><div class="shell"><aside class="sidebar"><div class="brand"><span class="brandmark" aria-hidden="true">▤</span>Storage</div><nav class="nav" aria-label="Main navigation"><a href="/" {% if section == 'overview' %}aria-current="page"{% endif %}>Overview</a><a href="/?section=review" {% if section == 'review' %}aria-current="page"{% endif %}>Review</a><a href="/?section=browse" {% if section == 'browse' %}aria-current="page"{% endif %}>Browse</a><a href="/?section=files" {% if section == 'files' %}aria-current="page"{% endif %}>Large files</a><a href="/?section=details" {% if section == 'details' %}aria-current="page"{% endif %}>Details</a></nav><div class="local">Local · On this device</div></aside><main>
 <header class="top"><h1>{% if section == 'review' %}Review files{% elif section == 'browse' %}Browse{% elif section == 'files' %}Large files{% elif section == 'details' %}Details{% else %}Storage overview{% endif %}</h1>{% if scan %}<div class="status"><span {% if scan.status == 'failed' %}class="warning"{% endif %}>{{status_label}}</span><a href="?section={{section}}{% if folder %}&amp;folder={{folder}}{% endif %}{% if page %}&amp;page={{page}}{% endif %}">Refresh</a></div>{% endif %}</header>
 {% if not scan %}<section class="panel"><h2>No scan yet</h2><p class="note">Run the filesystem scanner to see your storage here.</p></section>{% elif section == 'overview' %}
 {% if primary %}<section class="panel" aria-label="Storage capacity"><div class="eyebrow">Available at scan start</div><div class="hero">{{primary.free}} <span>of {{primary.total}}</span></div><div class="capacity" role="img" aria-label="{{primary.available_percent}} percent available"><div class="free" style="width:{{primary.available_percent}}%"></div></div><div class="capacitylabels caption"><span>Not available</span><span>Available · {{primary.available_percent}}%</span></div></section>{% else %}<section class="panel"><p class="note">Storage capacity is not available yet.</p></section>{% endif %}
@@ -208,18 +218,28 @@ TEMPLATE = '''<!doctype html>
 <div><div class="eyebrow">Archive</div><div class="stat" id="archive"></div></div>
 <div><div class="eyebrow">Consider removing</div><div class="stat" id="remove"></div></div>
 </div>
-<p class="caption">Planning only. Nothing is moved or deleted. Totals cover all filters and exclude hard-linked files. Shared blocks and snapshots can reduce space recovered.</p>
+<p class="caption">Decisions only plan changes. Moving files requires confirmation. Totals cover all filters and exclude hard-linked files. Shared blocks and snapshots can reduce space recovered.</p>
 <div class="filters">
 <label>Location <select id="scope"><option value="personal">Personal folders</option><option value="downloads">Downloads</option><option value="movies">Movies</option><option value="all">All locations</option></select></label>
 <label>Decision <select id="filter"><option value="all">All decisions</option><option value="later">Undecided</option><option value="keep">Keep</option><option value="archive">Archive</option><option value="remove">Consider removing</option></select></label></div>
 <p id="privacy" class="caption">Decisions stay in this browser for this scan. Check your backup before removing anything.</p>
 </section>
 <section class="panel"><div class="headrow"><h2>Review queue</h2><span class="caption" id="count"></span></div>
+<div class="actions">
+<div class="filters"><strong id="estimate" aria-live="polite">0 selected</strong>
+<button id="clear" disabled>Clear</button><button id="trash" disabled>Move to Trash…</button></div>
+<p class="caption">Select up to 10 files. Space stays in use until you empty Trash.</p>
+<p id="result" role="status"></p>
+</div>
 {% for r in rows %}
 <article class="row choice" data-key="{{r.id}}" data-group="{{r.group}}" data-bytes="{{r.plan_bytes}}">
 <div><div class="name">{{r.name}}</div><div class="path">{{r.parent}}</div><div class="caption">Modified {{r.modified}}{% if r.nlink > 1 %} · {{r.nlink}} hard links{% endif %}</div></div>
 <div class="size">{{r.size}}</div>
-<div class="decide">{% if r.group == 'other' %}<span class="caption">Outside personal folders · Inspect only</span>{% else %}
+<div class="decide">
+{% if r.eligible %}<label><input class="pick" type="checkbox" aria-label="Select {{r.path}}"> Select</label>
+{% if finder %}<button class="reveal" aria-label="Reveal {{r.name}} in Finder">Reveal in Finder</button>{% endif %}
+{% elif r.group != 'other' %}<span class="caption">Unavailable · Check permissions or rescan</span>{% endif %}
+{% if r.group == 'other' %}<span class="caption">Outside personal folders · Inspect only</span>{% else %}
 <select aria-label="Decision for {{r.name}}"><option value="later">Undecided</option><option value="keep">Keep</option><option value="archive">Archive</option><option value="remove">Consider removing</option></select>{% endif %}
 {% if r.parent_id %}<a href="?section=browse&amp;folder={{r.parent_id}}">Show folder ›</a>{% endif %}</div>
 </article>{% endfor %}
@@ -229,7 +249,51 @@ const el = id => document.getElementById(id);
 const rows = [...document.querySelectorAll('.choice')];
 const key = row => 'storage-v1-{{inventory}}-' + row.dataset.key;
 function unavailable(){el('privacy').textContent='Browser storage unavailable. Decisions last only until you leave this page.'}
-function size(n){return n >= 2**30 ? (n/2**30).toFixed(1)+' GiB' : (n/2**20).toFixed(1)+' MiB'}
+function size(n){return n<1024?n+' B':n<2**20?(n/1024).toFixed(1)+' KiB':n >= 2**30 ? (n/2**30).toFixed(1)+' GiB' : (n/2**20).toFixed(1)+' MiB'}
+let busy=false;
+const picked = () => rows.filter(row => !row.hidden && row.querySelector('.pick')?.checked);
+function selection(){
+  const files=picked();
+  for(const button of document.querySelectorAll('.reveal')) button.disabled=busy;
+  const bytes=files.reduce((sum,row)=>sum+Number(row.dataset.bytes),0);
+  el('estimate').textContent=files.length+' selected · '+size(bytes)+' estimated';
+  el('clear').disabled=el('trash').disabled=busy || !files.length;
+  for(const box of document.querySelectorAll('.pick')) box.disabled=busy || (!box.checked && files.length>=10);
+}
+el('clear').onclick=()=>{for(const row of picked()) row.querySelector('.pick').checked=false; selection()};
+async function act(action, files){
+  if(busy || !files.length) return;
+  busy=true;
+  selection();
+  const result=el('result');
+  result.textContent=action==='trash'?'Confirm in the desktop dialog.':'Opening Finder…';
+  try{
+    const response=await fetch('/files',{
+      method:'POST',headers:{'Content-Type':'application/json','X-Disk-Explorer':'review'},
+      body:JSON.stringify({action,inventory:'{{inventory}}',ids:files.map(row=>Number(row.dataset.key))})
+    });
+    if(!response.ok) throw Error();
+    const {moved}=await response.json();
+    for(const row of files){
+      if(moved.includes(Number(row.dataset.key))){
+        row.remove();
+        rows.splice(rows.indexOf(row),1);
+      }
+    }
+    result.textContent=action==='reveal'?'Opened in Finder.':moved.length
+      ? moved.length+' of '+files.length+' moved to Trash. Refresh the index to update other views.'
+      : 'No files moved. Cancelled or Trash unavailable.';
+    update();
+  }catch{
+    result.textContent='Could not verify the action. Check Trash, permissions and the current scan before retrying.';
+  }finally{busy=false; selection()}
+}
+el('trash').onclick=()=>act('trash',picked());
+for(const row of rows){
+  const box=row.querySelector('.pick'), reveal=row.querySelector('.reveal');
+  if(box) box.onchange=selection;
+  if(reveal) reveal.onclick=()=>act('reveal',[row]);
+}
 function update(){
   let shown=0, reviewed=0, total=0, archive=0, remove=0;
   for(const row of rows){
@@ -241,7 +305,9 @@ function update(){
     if(choice==='remove') remove+=Number(row.dataset.bytes);
     row.hidden=!((scope==='all'||scope===group||(scope==='personal'&&group!=='other'))&&(filter==='all'||filter===choice));
     if(!row.hidden) shown++;
+    else if(row.querySelector('.pick')) row.querySelector('.pick').checked=false;
   }
+  selection();
   el('empty').hidden=!!shown;
   el('count').textContent=shown+' shown';
   el('progress').textContent=reviewed+' / '+total;
@@ -376,7 +442,7 @@ def main():
         p.error('SQLite index not found; run disk-index.py first')
     from django.conf import settings
     from django.core.management import execute_from_command_line
-    from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseNotFound
+    from django.http import JsonResponse, HttpResponse, HttpResponseBadRequest, HttpResponseNotFound
     from django.template import Engine, Context
     from django.urls import path
     import secrets
@@ -388,6 +454,51 @@ def main():
         with closing(connect(args.db)) as db:
             db.execute('BEGIN')
             return load(db, folder, page, section)
+
+    def review():
+        data = snapshot(section='review')
+        scan = data['scan']
+        if not scan:
+            return data
+        identity = (str(Path(args.db).expanduser().resolve()), scan['id'], scan['started_at'])
+        data['inventory'] = hashlib.sha256(repr(identity).encode()).hexdigest()
+        data['finder'] = sys.platform == 'darwin'
+        local = not data['partial'] and scan['host'] == platform.node()
+        for row in data['rows']:
+            if local and row['group'] != 'other':
+                try:
+                    actions.checked(row, args.db)
+                    row['eligible'] = True
+                except (ValueError, OSError, RuntimeError):
+                    pass
+        return data
+
+    def files(request):
+        origin = 'http://' + request.get_host()
+        if (request.method != 'POST' or request.headers.get('Origin') != origin
+                or request.content_type != 'application/json'
+                or request.headers.get('X-Disk-Explorer') != 'review'):
+            return HttpResponse(status=403)
+        if not actions.busy.acquire(blocking=False):
+            return HttpResponse(status=409)
+        try:
+            payload = json.loads(request.body)
+            if not isinstance(payload, dict):
+                raise ValueError
+            ids = payload['ids']
+            if (not isinstance(ids, list) or not 1 <= len(ids) <= 10
+                    or any(type(i) is not int for i in ids) or len(set(ids)) != len(ids)):
+                raise ValueError
+            data = review()
+            if payload['inventory'] != data['inventory']:
+                raise ValueError
+            available = {r['id']: r for r in data['rows'] if r.get('eligible')}
+            moved = actions.perform(payload['action'], [available[i] for i in ids], args.db)
+            return JsonResponse({'moved': moved})
+        except (ValueError, KeyError, RuntimeError, OSError, sqlite3.Error, subprocess.SubprocessError):
+            return HttpResponse(status=409)
+        finally:
+            actions.busy.release()
 
     def view(request):
         if request.method not in ('GET','HEAD'):
@@ -403,18 +514,16 @@ def main():
         except ValueError:
             return HttpResponseBadRequest('Invalid view, folder or page')
         try:
-            data = snapshot(folder, page, section)
+            data = review() if section == 'review' else snapshot(folder, page, section)
         except LookupError:
             return HttpResponseNotFound('Folder not found')
         except sqlite3.Error:
             return HttpResponse('Index unavailable or incompatible. Retry after the scan completes.',status=503)
         nonce = secrets.token_hex(16)
-        if section == 'review' and data.get('scan'):
-            identity = (str(Path(args.db).expanduser().resolve()), data['scan']['id'], data['scan']['started_at'])
-            data.update(nonce=nonce, inventory=hashlib.sha256(repr(identity).encode()).hexdigest())
+        data['nonce'] = nonce
         response=HttpResponse(template.render(Context(data)))
         response['Cache-Control']='no-store'
-        response['Content-Security-Policy']=f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+        response['Content-Security-Policy']=f"default-src 'none'; connect-src 'self'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
         return response
     def health(request):
         if request.method not in ('GET', 'HEAD'):
@@ -425,7 +534,7 @@ def main():
             return HttpResponse(status=503)
         return HttpResponse(revision, content_type='text/plain', headers={'Cache-Control': 'no-store'})
 
-    globals()['urlpatterns']=[path('',view), path('healthz', health)]
+    globals()['urlpatterns']=[path('',view), path('healthz', health), path('files', files)]
     import django
     django.setup()
     execute_from_command_line([sys.argv[0],'runserver',f'127.0.0.1:{args.port}','--noreload'])
