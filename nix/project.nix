@@ -15,7 +15,7 @@
       };
     in {
       packages.default = pkgs.symlinkJoin {
-        name = "disk-explorer-0.5.0-dev";
+        name = "disk-explorer-1.0.0-rc1";
         paths = [ scanner web ];
         postBuild = ''echo "${revision}" > "$out/revision"'';
         meta.mainProgram = "disk-explorer";

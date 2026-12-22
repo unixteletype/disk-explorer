@@ -63,4 +63,4 @@ Nix archive sizes estimate serialized data. Keep them separate from scanned disk
 
 </details>
 
-[Development](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Delivery](docs/delivery.md)
+[Upgrade or recover](docs/upgrade.md) · [Development](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Delivery](docs/delivery.md)

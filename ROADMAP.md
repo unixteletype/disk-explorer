@@ -1,6 +1,6 @@
 # Release roadmap
 
-**Next: [v1.0 readiness](https://github.com/unixteletype/disk-explorer/issues/7).** Verify upgrades and recovery on macOS and NixOS. Keep automatic delivery disabled until approved.
+**v1.0 candidate** · [Upgrade or recover](docs/upgrade.md) · [Native test results](https://github.com/unixteletype/disk-explorer/issues/7)
 
 | Milestone | What shipped | Why |
 | --- | --- | --- |
