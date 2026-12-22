@@ -1,5 +1,8 @@
 # Engineering rules
 
+Follow [CONTRIBUTING.md](CONTRIBUTING.md) for every change through native verification, remote branch deletion and local cleanup.
+
+
 - One issue in progress at a time; deliver small, verifiable changes.
 - GitHub Issues is the engineering backlog; Projects visualizes those issues. Taskwarrior is personal next actions, Calendar is time blocks only.
 - Nix flakes and flake-parts own dependencies, builds, checks and deployment. No pip installs, Docker, or additional CI runtime unless a concrete need is documented.

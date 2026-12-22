@@ -19,3 +19,5 @@ gh api "repos/unixteletype/disk-explorer/commits/$merged/status" --jq '.statuses
 ```
 
 Set `pr` to the reviewed PR number. Respect required reviews and checks. A self-review comment does not constitute independent approval. If the base changes, review and verify the new integration before merging. Confirm both native contexts and local worker records for the exact merge commit before closing the issue. Keep the issue in progress if either worker fails.
+
+Finish the [branch cleanup checklist](../CONTRIBUTING.md#finish-before-starting-another-change) before closing the issue. The trusted-main jobs run after merge. Keep required pre-merge checks limited to jobs that actually run on PRs.
