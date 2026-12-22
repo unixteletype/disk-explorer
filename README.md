@@ -1,85 +1,66 @@
 # Disk Explorer
 
-Local filesystem metadata explorer. Python + SQLite + Django, managed by Nix.
+[Open Disk Explorer](http://127.0.0.1:8766/) on the computer running the viewer.
 
-## Use existing data
+| I want to… | Open |
+| --- | --- |
+| Compare large folders | [Overview](http://127.0.0.1:8766/) |
+| Explore a folder | [Browse](http://127.0.0.1:8766/?section=browse) |
+| Decide what to keep | [Review](http://127.0.0.1:8766/?section=review) |
+
+**Review never moves or deletes files.** Keep the same browser, address, port and index to see your choices again.
+
+## If the viewer is offline
+
+With an existing index, run this from the checkout.
 
 ```sh
 nix run . -- --db "$HOME/disk-index-v2.sqlite3"
 ```
 
-Open http://127.0.0.1:8766. Stop the old web process first if port 8766 is occupied. No new scan is required.
+If the login service owns the port, [check the service](docs/user-services.md) instead.
 
-To explicitly create a separate new index (optional):
+<details>
+<summary>Create or refresh an index</summary>
 
-```sh
-nix run .#scan -- --db "$HOME/disk-index-new.sqlite3" --max-db-mib 4096
-```
-
-Default application DB path remains `~/disk-index-v2.sqlite3`. Scanner has its own existing default `~/disk-index.sqlite3`; specify an explicit database. Scan metadata may be sensitive. Keep it outside the repo.
-
-## Develop and test
-
-```sh
-nix develop
-nix flake check
-nix build
-```
-
-## Review files
-
-Open [Review](http://127.0.0.1:8766/?section=review) to plan what to keep, archive or consider removing. The queue starts with personal folders among the 200 largest files by accounted space. Other locations are inspect-only. The modification date does not indicate when a file was last used.
-
-Choices are stored per scan in this browser using entry IDs. Use the same browser, hostname and port to resume. Replacing an index or switching scans can reset the visible choices. No action moves or deletes a file. Clear site data to forget choices.
-
-Totals exclude multi-link entries. Verify files and backups before acting. Shared blocks, skipped paths, snapshots and changes since the scan affect recoverable space.
-
-See [native builds and rollback](docs/ci.md) and [roadmap](ROADMAP.md).
-
-## Compare folders
-
-On Overview, each rectangle represents a share of the combined size of the displayed folders. The map covers up to five positive, finalized folder totals under the preferred root. Files, smaller folders and other roots are outside that comparison. Partial scans can undercount usage.
-
-Tab to a folder and press Return to browse it. The list repeats every link and size, including small tiles. Use Parent to move up or Overview to return to the map.
-
-## Estimate Nix store usage
-
-Run `nix run . -- --store-summary` with the host Nix CLI, flakes enabled and access to the local daemon. No scan or SQLite index is needed. Only aggregate counts and estimates go to the terminal. The viewer does not start.
-
-The report sums each registered path's serialized Nix archive (NAR) size once. Nix lists dead paths in print-only mode. The remaining paths are estimated live, including dependencies retained by roots such as old generations. No paths or generations are removed.
-
-These are separate queries. Dead entries without matching registered sizes are counted separately and excluded from byte totals. If no listed dead entries match a size, the report fails instead of guessing. Run while builds and profile changes are idle. A large store may take minutes and each query times out after five minutes. Retry if the daemon is unavailable or the inventory changes. Compression, shared files, snapshots and filesystem overhead can make actual recoverable space differ considerably. Do not add these estimates to scanned disk totals.
-
-## Compare system generations
-
-Run `nix run . -- --generations` to compare the local NixOS or nix-darwin system profile. The profile marker identifies the selected symlink. A different generation may be running. A missing profile, broken generation link or unresolved dependency stops the report.
-
-| Column | Meaning |
-| --- | --- |
-| Reachable | NAR sizes of the generation and its entire dependency graph, counted once within that generation |
-| Shared | Portion also reachable from another listed generation |
-| Only here | Portion unique among the listed generations |
-| Direct references | Number of immediate dependencies, excluding self-references |
-
-Use the combined total instead of adding rows. The five largest shared dependencies show their own NAR sizes and the generations that reference them directly or indirectly. Package names and generation numbers stay in your terminal. Other profiles, development shells and build results may still retain even the “Only here” paths. This report does not remove anything or predict freed space.
-
-## Refresh a single folder
-
-Choose a new database outside the folder. Repeat the first command whenever you want to refresh it.
+Keep the database outside Git and the scanned folder. Pick a new filename for the first scan.
 
 ```sh
 nix run .#scan -- --incremental --root "$HOME/Downloads" --db "$HOME/downloads-refresh.sqlite3" --max-db-mib 1024
 nix run . -- --db "$HOME/downloads-refresh.sqlite3" --port 8767
 ```
 
-Open http://127.0.0.1:8767/. This mode rechecks every entry, including files inside unchanged directories. It writes changed metadata and drops obsolete index rows in one transaction. It never moves or removes files. Unchanged files retain their review IDs. Changed or renamed files need fresh decisions.
+Open [the folder viewer](http://127.0.0.1:8767/). Repeat the first command to refresh. Use one readable folder on the same host. Replaced roots and full scans need separate databases.
 
-The main database has a size cap. Allow additional space for the rollback journal and temporary visited IDs. Readers may briefly block during a refresh. If interrupted or over budget, rerun the command after correcting the problem. SQLite recovers the previous committed inventory. A failed first pass has no completed inventory. Directory changes during a walk can still affect results.
+Each refresh rechecks metadata and commits changes together. Changed or renamed files need fresh decisions. Readers may briefly block. Allow extra space for the journal and temporary IDs. After interruption, fix the cause and retry. The last complete inventory survives. Keep older scanners away from incremental databases.
 
-Use one readable root on the same host. A different root, a replaced root, or an existing full-scan database requires a separate index. To roll back, stop refreshing and reopen your original inventory. Do not run older scanners against an incremental database.
+For a separate full scan, run `nix run .#scan -- --db "$HOME/disk-index-new.sqlite3" --max-db-mib 4096`. Pass that same filename to the viewer. Scanner and viewer defaults differ.
 
-## Start at login
+</details>
 
-[Optional Home Manager integration](docs/user-services.md) provides a launchd agent on macOS and a systemd user service on Linux. Both are disabled by default and use an existing index.
+<details>
+<summary>Understand the numbers</summary>
 
-[Verified delivery](docs/delivery.md) is a separate opt-in for native CI users. The default viewer remains pinned. Use `--version` or the loopback `/healthz` endpoint to check its revision.
+Overview compares up to five folders with saved positive totals under one root. The rectangles show their relative sizes. Tab and Return open a folder. The list includes small tiles.
+
+Review starts with personal files among the largest 200. Other locations are read-only. Modification time does not show last use. Estimates exclude hard links. Partial scans, shared blocks, snapshots and later edits affect recovery. Verify backups first. Clearing site data removes saved choices.
+
+</details>
+
+<details>
+<summary>Check Nix store usage</summary>
+
+```sh
+nix run . -- --store-summary
+nix run . -- --generations
+```
+
+Both commands use the local Nix daemon and leave the store intact. No index required. Run while builds are idle. Store queries time out after five minutes each. The report counts missing sizes separately and rejects a completely unmatched dead list.
+
+Nix archive sizes estimate serialized data. Keep them separate from scanned disk usage. Compression, shared files and other roots affect recovery.
+
+**Reachable** includes dependencies. **Shared** overlaps generations. **Only here** compares listed generations only. Use the combined total to avoid double counting. Direct references count immediate dependencies. The profile marker can differ from the running generation. Check broken links if the report fails.
+
+</details>
+
+[Development](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Delivery](docs/delivery.md)
