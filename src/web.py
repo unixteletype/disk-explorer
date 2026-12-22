@@ -91,7 +91,9 @@ def load(db, folder=None, page=1, section='overview'):
         r['logical'] = human(r['logical_bytes']); r['allocated'] = human(r['allocated_bytes'])
         r['incomplete'] = r['kind']=='directory' and r['traversal'] not in ('scanned','alias')
         return r
-    def bars(rows):
+
+    def bar_rows(records):
+        rows = [item(row) for row in records]
         maximum = max((r['value'] or 0 for r in rows), default=0)
         for r in rows:
             r['bar'] = round(100*(r['value'] or 0)/maximum, 1) if maximum else 0
@@ -116,19 +118,34 @@ def load(db, folder=None, page=1, section='overview'):
                 WHERE scan_id=? AND parent_id=? AND kind='directory' AND tree_bytes>0
                 ORDER BY tree_bytes DESC, id LIMIT 5
             """, (sid, root[0]))
-            data['highlights'] = bars([item(r) for r in rows])
+            data['highlights'] = bar_rows(rows)
         layout(data['highlights'])
     elif section == 'browse':
         current = None
         if folder is not None:
-            current = db.execute('SELECT * FROM entries WHERE scan_id=? AND id=? AND kind=\'directory\'', (sid,folder)).fetchone()
-            if current is None: raise LookupError('Folder not found in current scan')
-        clause = 'scan_id=? AND parent_id IS NULL' if current is None else 'scan_id=? AND parent_id=?'
-        params = (sid,) if current is None else (sid,folder)
-        total = db.execute(f'SELECT count(*) FROM {source} WHERE '+clause, params).fetchone()[0]
-        pages = max(1,(total+49)//50); page=min(max(1,page),pages)
-        rows = db.execute(f'SELECT {cols} FROM {source} WHERE '+clause+' ORDER BY (tree_bytes IS NULL AND kind=\'directory\') DESC,coalesce(tree_bytes,accounted_bytes) DESC,id LIMIT 50 OFFSET ?', (*params,(page-1)*50))
-        data.update(current=item(current) if current else None, rows=bars([item(r) for r in rows]),folder=folder,page=page,pages=pages,prev=page-1,next=page+1,total=total)
+            current = db.execute(
+                "SELECT * FROM entries WHERE scan_id=? AND id=? AND kind='directory'",
+                (sid, folder),
+            ).fetchone()
+            if current is None:
+                raise LookupError('Folder not found in current scan')
+
+        # SQLite IS matches NULL for roots and the folder ID for children.
+        children = f'FROM {source} WHERE scan_id=? AND parent_id IS ?'
+        total = db.execute(f'SELECT count(*) {children}', (sid, folder)).fetchone()[0]
+        page_size = 50
+        pages = max(1, (total + page_size - 1) // page_size)
+        page = min(max(1, page), pages)
+        rows = db.execute(f"""
+            SELECT {cols} {children}
+            ORDER BY (tree_bytes IS NULL AND kind='directory') DESC,
+                     coalesce(tree_bytes, accounted_bytes) DESC, id
+            LIMIT ? OFFSET ?
+        """, (sid, folder, page_size, (page - 1) * page_size))
+        data.update(
+            current=item(current) if current else None, rows=bar_rows(rows),
+            folder=folder, page=page, pages=pages, prev=page-1, next=page+1, total=total,
+        )
     elif section == 'review':
         rows = db.execute("SELECT "+cols+",mtime_ns,nlink FROM entries WHERE scan_id=? AND kind='file' AND accounted_bytes>0 ORDER BY accounted_bytes DESC LIMIT 200", (sid,))
         data['rows'] = []
@@ -142,7 +159,7 @@ def load(db, folder=None, page=1, section='overview'):
     elif section == 'files':
         # Indexed ordering: no unbounded full-table sort.
         rows=db.execute('SELECT '+cols+" FROM entries WHERE scan_id=? AND kind='file' ORDER BY accounted_bytes DESC LIMIT 50",(sid,))
-        data['rows']=bars([item(r) for r in rows])
+        data['rows'] = bar_rows(rows)
     elif section == 'details':
         summary=db.execute('SELECT count(*),coalesce(sum(accounted_bytes),0) FROM entries WHERE scan_id=?',(sid,)).fetchone()
         data.update(count=f'{summary[0]:,}',size=human(summary[1]),errors=db.execute('SELECT count(*) FROM errors WHERE scan_id=?',(sid,)).fetchone()[0],sample_errors=[dict(r) for r in db.execute('SELECT path,message FROM errors WHERE scan_id=? LIMIT 30',(sid,))])
@@ -366,6 +383,12 @@ def main():
     settings.configure(DEBUG=False,SECRET_KEY=secrets.token_hex(32),ROOT_URLCONF=__name__,ALLOWED_HOSTS=['127.0.0.1','localhost'],INSTALLED_APPS=[],MIDDLEWARE=['django.middleware.security.SecurityMiddleware'],SECURE_CONTENT_TYPE_NOSNIFF=True,USE_I18N=False)
     engine=Engine()
     template=engine.from_string(TEMPLATE)
+
+    def snapshot(folder=None, page=1, section='overview'):
+        with closing(connect(args.db)) as db:
+            db.execute('BEGIN')
+            return load(db, folder, page, section)
+
     def view(request):
         if request.method not in ('GET','HEAD'):
             return HttpResponse(status=405)
@@ -380,9 +403,7 @@ def main():
         except ValueError:
             return HttpResponseBadRequest('Invalid view, folder or page')
         try:
-            with closing(connect(args.db)) as db:
-                db.execute('BEGIN')
-                data=load(db,folder,page,section)
+            data = snapshot(folder, page, section)
         except LookupError:
             return HttpResponseNotFound('Folder not found')
         except sqlite3.Error:
@@ -399,9 +420,7 @@ def main():
         if request.method not in ('GET', 'HEAD'):
             return HttpResponse(status=405)
         try:
-            with closing(connect(args.db)) as db:
-                db.execute('BEGIN')
-                load(db)
+            snapshot()
         except (sqlite3.Error, LookupError):
             return HttpResponse(status=503)
         return HttpResponse(revision, content_type='text/plain', headers={'Cache-Control': 'no-store'})
