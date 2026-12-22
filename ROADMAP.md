@@ -1,6 +1,6 @@
 # Release roadmap
 
-**v1.0** · [Upgrade or recover](docs/upgrade.md) · [Native test results](https://github.com/unixteletype/disk-explorer/issues/31)
+**[v1.1 review actions](https://github.com/unixteletype/disk-explorer/issues/33)** · [Upgrade or recover](docs/upgrade.md) · [v1.0 checks](https://github.com/unixteletype/disk-explorer/issues/31)
 
 | Milestone | What shipped | Why |
 | --- | --- | --- |

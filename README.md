@@ -8,7 +8,11 @@
 | Explore a folder | [Browse](http://127.0.0.1:8766/?section=browse) |
 | Decide what to keep | [Review](http://127.0.0.1:8766/?section=review) |
 
-**Review never moves or deletes files.** Keep the same browser, address, port and index to see your choices again.
+In **Review**, select up to 10 personal files. Check the estimate, choose **Move to Trash**, then confirm the paths in the desktop dialog. On Mac, use **Reveal in Finder** to inspect a file first.
+
+- **Consider removing** only saves a decision in this browser. Changing filters clears hidden selections.
+- Restore mistakes from Trash. Space stays occupied until you empty it yourself. Refresh the index after moving files.
+- Actions require a desktop session and an unchanged file from this computer. System paths, the Nix store, links and hidden files stay protected.
 
 ## If the viewer is offline
 
