@@ -15,6 +15,7 @@ import sys
 
 import actions
 import reconcile
+import event_refresh
 
 
 def connect(path):
@@ -82,7 +83,7 @@ def load(db, folder=None, page=1, section='overview'):
     primary = next((v for v in vols if v['mount']=='/System/Volumes/Data'), None) or next((v for v in vols if v['mount']=='/'), None)
     if primary:
         primary['available_percent'] = max(0, min(100, round(100 * primary['free_bytes']/primary['total_bytes'], 1)))
-    data = dict(scan=scan, partial=partial, section=section, primary=primary, vols=vols, pending_updates=reconcile.pending_count(db),
+    data = dict(scan=scan, partial=partial, section=section, primary=primary, vols=vols, pending_updates=reconcile.pending_count(db), event_stale=event_refresh.stale_count(db),
                 status_label={'running':'Scanning', 'failed':'Scan interrupted', 'complete':'Scan complete', 'complete_with_errors':'Finished with skipped items'}.get(scan['status'], scan['status']))
     cols = 'id,parent_id,path,path_bytes,kind,traversal,logical_bytes,allocated_bytes,accounted_bytes,tree_bytes'
 
@@ -216,7 +217,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline
 {% endif %}
 </head><body><div class="shell"><aside class="sidebar"><div class="brand"><span class="brandmark" aria-hidden="true">▤</span>Storage</div><nav class="nav" aria-label="Main navigation"><a href="/" {% if section == 'overview' %}aria-current="page"{% endif %}>Overview</a><a href="/?section=review" {% if section == 'review' %}aria-current="page"{% endif %}>Review</a><a href="/?section=browse" {% if section == 'browse' %}aria-current="page"{% endif %}>Browse</a><a href="/?section=files" {% if section == 'files' %}aria-current="page"{% endif %}>Large files</a><a href="/?section=details" {% if section == 'details' %}aria-current="page"{% endif %}>Details</a></nav><div class="local">Local · On this device</div></aside><main>
 <header class="top"><h1>{% if section == 'review' %}Review files{% elif section == 'browse' %}Browse{% elif section == 'files' %}Large files{% elif section == 'details' %}Details{% else %}Storage overview{% endif %}</h1>{% if scan %}<div class="status"><span {% if scan.status == 'failed' %}class="warning"{% endif %}>{{status_label}}</span><a href="?section={{section}}{% if folder %}&amp;folder={{folder}}{% endif %}{% if page %}&amp;page={{page}}{% endif %}">Refresh</a></div>{% endif %}</header>
-{% if pending_updates %}<p class="note warning" role="status">Some recent changes could not be verified. Folder estimates may be stale; rescan to reconcile.</p>{% endif %}{% if scan and section != 'review' and section != 'files' %}<p class="caption">Folder sizes reflect the scan and verified Trash moves. Rescan to find external changes.</p>{% endif %}
+{% if event_stale %}<p class="note warning" role="status">External changes may be pending. The saved inventory is not a live view.</p>{% endif %}{% if pending_updates %}<p class="note warning" role="status">Some recent changes could not be verified. Folder estimates may be stale; rescan to reconcile.</p>{% endif %}{% if scan and section != 'review' and section != 'files' %}<p class="caption">Folder sizes reflect the scan and verified Trash moves. Rescan to find external changes.</p>{% endif %}
 {% if not scan %}<section class="panel"><h2>No scan yet</h2><p class="note">Run the filesystem scanner to see your storage here.</p></section>{% elif section == 'overview' %}
 {% if primary %}<section class="panel" aria-label="Storage capacity"><div class="eyebrow">Available at scan start</div><div class="hero">{{primary.free}} <span>of {{primary.total}}</span></div><div class="capacity" role="img" aria-label="{{primary.available_percent}} percent available"><div class="free" style="width:{{primary.available_percent}}%"></div></div><div class="capacitylabels caption"><span>Not available</span><span>Available · {{primary.available_percent}}%</span></div></section>{% else %}<section class="panel"><p class="note">Storage capacity is not available yet.</p></section>{% endif %}
 <section class="panel"><div class="headrow"><h2>Largest folders</h2><a href="/?section=browse{% if root %}&amp;folder={{root}}{% endif %}">Browse all ›</a></div>{% if highlights %}
