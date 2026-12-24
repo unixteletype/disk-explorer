@@ -11,6 +11,14 @@ PERSONAL = {'Downloads', 'Movies', 'Desktop', 'Documents', 'Music', 'Pictures', 
 busy = threading.Lock()
 
 
+class ProtectedFile(ValueError):
+    pass
+
+
+class ChangedFile(ValueError):
+    pass
+
+
 def personal_path(raw):
     path = Path(raw)
     home = Path.home()
@@ -29,28 +37,31 @@ def personal_path(raw):
 
 
 def checked(row, database):
-    path = personal_path(row['path'])
+    try:
+        path = personal_path(row['path'])
+    except ValueError as exc:
+        raise ProtectedFile from exc
     if os.fsencode(row['path']) != row['path_bytes'] or path.resolve(strict=True) != path:
-        raise ValueError
+        raise ProtectedFile
     db = Path(database).expanduser().resolve()
     if path == db or str(path).startswith(str(db) + '-'):
-        raise ValueError
+        raise ProtectedFile
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
-        raise ValueError
+        raise ProtectedFile
     if info.st_dev != Path.home().stat().st_dev:
-        raise ValueError
+        raise ProtectedFile
     # A Mac can remount the home volume with a different device number.
     if str(info.st_dev) != row['device']:
         if sys.platform != 'darwin' or not hasattr(info, 'st_birthtime'):
-            raise ValueError
+            raise ChangedFile
         birth = getattr(info, 'st_birthtime_ns', int(info.st_birthtime * 1e9))
         if row['birthtime_ns'] != birth:
-            raise ValueError
+            raise ChangedFile
     if (str(info.st_ino), info.st_size, info.st_mtime_ns, info.st_ctime_ns) != (
         row['inode'], row['logical_bytes'], row['mtime_ns'], row['ctime_ns']
     ):
-        raise ValueError
+        raise ChangedFile
     return path
 
 

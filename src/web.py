@@ -257,7 +257,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline
 <div class="decide">
 {% if r.eligible %}<label><input class="pick" type="checkbox" aria-label="Select {{r.path}}"> Select</label>
 {% if finder %}<button class="reveal" aria-label="Reveal {{r.name}} in Finder">Reveal in Finder</button>{% endif %}
-{% elif r.group != 'other' %}<span class="caption">Unavailable · Check permissions or rescan</span>{% endif %}
+{% elif r.group != 'other' %}<span class="caption">Unavailable · {{r.unavailable|default:"Check permissions or rescan"}}</span>{% endif %}
 {% if r.group == 'other' %}<span class="caption">Outside personal folders · Inspect only</span>{% else %}
 <select aria-label="Decision for {{r.name}}"><option value="later">Undecided</option><option value="keep">Keep</option><option value="archive">Archive</option><option value="remove">Consider removing</option></select>{% endif %}
 {% if r.parent_id %}<a href="?section=browse&amp;folder={{r.parent_id}}">Show folder ›</a>{% endif %}</div>
@@ -488,8 +488,18 @@ def main():
                 try:
                     actions.checked(row, args.db)
                     row['eligible'] = True
+                except PermissionError:
+                    row['unavailable'] = 'Permission denied'
+                except FileNotFoundError:
+                    row['unavailable'] = 'File no longer exists; rescan'
+                except actions.ChangedFile:
+                    row['unavailable'] = 'File changed since scan; rescan'
+                except actions.ProtectedFile:
+                    row['unavailable'] = 'Protected file or location'
                 except (ValueError, OSError, RuntimeError):
-                    pass
+                    row['unavailable'] = 'Cannot verify file; check permissions or rescan'
+            elif row['group'] != 'other':
+                row['unavailable'] = 'Incomplete scan or different host'
         return data
 
     def files(request):
