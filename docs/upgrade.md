@@ -40,3 +40,13 @@ restore browser data that has been cleared. If a process is forcibly killed,
 check for abandoned private `.disk-rescan-*` directories next to the index;
 do not remove them until no scanner uses them. The rescan lock file is tiny
 and reused.
+
+## Recover interrupted Trash updates
+
+The viewer commits a small pending record before moving files. On restart it
+reconciles recorded changes only if the original parent is accessible and
+unchanged in identity. A missing file updates ancestor estimates in one SQLite
+transaction; a missing parent, replacement or denied path stays pending.
+Stop other scanners while using Review. Use the verified full rescan if an
+update remains unresolved. Available disk space is still measured at scan
+start, not inferred from the Trash move. External changes are not yet watched.

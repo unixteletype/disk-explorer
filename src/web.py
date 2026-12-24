@@ -14,6 +14,7 @@ import subprocess
 import sys
 
 import actions
+import reconcile
 
 
 def connect(path):
@@ -81,7 +82,7 @@ def load(db, folder=None, page=1, section='overview'):
     primary = next((v for v in vols if v['mount']=='/System/Volumes/Data'), None) or next((v for v in vols if v['mount']=='/'), None)
     if primary:
         primary['available_percent'] = max(0, min(100, round(100 * primary['free_bytes']/primary['total_bytes'], 1)))
-    data = dict(scan=scan, partial=partial, section=section, primary=primary, vols=vols,
+    data = dict(scan=scan, partial=partial, section=section, primary=primary, vols=vols, pending_updates=reconcile.pending_count(db),
                 status_label={'running':'Scanning', 'failed':'Scan interrupted', 'complete':'Scan complete', 'complete_with_errors':'Finished with skipped items'}.get(scan['status'], scan['status']))
     cols = 'id,parent_id,path,path_bytes,kind,traversal,logical_bytes,allocated_bytes,accounted_bytes,tree_bytes'
 
@@ -215,7 +216,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline
 {% endif %}
 </head><body><div class="shell"><aside class="sidebar"><div class="brand"><span class="brandmark" aria-hidden="true">▤</span>Storage</div><nav class="nav" aria-label="Main navigation"><a href="/" {% if section == 'overview' %}aria-current="page"{% endif %}>Overview</a><a href="/?section=review" {% if section == 'review' %}aria-current="page"{% endif %}>Review</a><a href="/?section=browse" {% if section == 'browse' %}aria-current="page"{% endif %}>Browse</a><a href="/?section=files" {% if section == 'files' %}aria-current="page"{% endif %}>Large files</a><a href="/?section=details" {% if section == 'details' %}aria-current="page"{% endif %}>Details</a></nav><div class="local">Local · On this device</div></aside><main>
 <header class="top"><h1>{% if section == 'review' %}Review files{% elif section == 'browse' %}Browse{% elif section == 'files' %}Large files{% elif section == 'details' %}Details{% else %}Storage overview{% endif %}</h1>{% if scan %}<div class="status"><span {% if scan.status == 'failed' %}class="warning"{% endif %}>{{status_label}}</span><a href="?section={{section}}{% if folder %}&amp;folder={{folder}}{% endif %}{% if page %}&amp;page={{page}}{% endif %}">Refresh</a></div>{% endif %}</header>
-{% if scan and section != 'review' and section != 'files' %}<p class="caption">Rescan to update folder sizes and totals.</p>{% endif %}
+{% if pending_updates %}<p class="note warning" role="status">Some recent changes could not be verified. Folder estimates may be stale; rescan to reconcile.</p>{% endif %}{% if scan and section != 'review' and section != 'files' %}<p class="caption">Folder sizes reflect the scan and verified Trash moves. Rescan to find external changes.</p>{% endif %}
 {% if not scan %}<section class="panel"><h2>No scan yet</h2><p class="note">Run the filesystem scanner to see your storage here.</p></section>{% elif section == 'overview' %}
 {% if primary %}<section class="panel" aria-label="Storage capacity"><div class="eyebrow">Available at scan start</div><div class="hero">{{primary.free}} <span>of {{primary.total}}</span></div><div class="capacity" role="img" aria-label="{{primary.available_percent}} percent available"><div class="free" style="width:{{primary.available_percent}}%"></div></div><div class="capacitylabels caption"><span>Not available</span><span>Available · {{primary.available_percent}}%</span></div></section>{% else %}<section class="panel"><p class="note">Storage capacity is not available yet.</p></section>{% endif %}
 <section class="panel"><div class="headrow"><h2>Largest folders</h2><a href="/?section=browse{% if root %}&amp;folder={{root}}{% endif %}">Browse all ›</a></div>{% if highlights %}
@@ -292,7 +293,7 @@ async function act(action, files){
       body:JSON.stringify({action,inventory:'{{inventory}}',ids:files.map(row=>Number(row.dataset.key))})
     });
     if(!response.ok) throw Error();
-    const {moved}=await response.json();
+    const {moved,pending}=await response.json();
     for(const row of files){
       if(moved.includes(Number(row.dataset.key))){
         row.remove();
@@ -300,8 +301,8 @@ async function act(action, files){
       }
     }
     result.textContent=action==='reveal'?'Opened in Finder.':moved.length
-      ? moved.length+' of '+files.length+' moved to Trash. Rescan to update folder sizes.'
-      : 'No files moved. Cancelled or Trash unavailable.';
+      ? moved.length+' of '+files.length+' moved to Trash. '+(pending?'Some index updates need a rescan.':'Folder estimates updated; space is retained until Trash is emptied.')
+      : pending?'No confirmed moves; some index updates need a rescan.':'No successful moves reported. Cancelled or Trash unavailable.';
     update();
   }catch{
     result.textContent='Could not verify the action. Check Trash, permissions and the current scan before retrying.';
@@ -459,6 +460,19 @@ def main():
         return
     if not Path(args.db).expanduser().is_file():
         p.error('SQLite index not found; run disk-index.py first')
+    # Resume any previously interrupted Trash reconciliation before serving views.
+    try:
+        try:
+            with closing(connect(args.db)) as db:
+                pending = reconcile.pending_count(db)
+        except sqlite3.OperationalError:
+            # SQLite may need a writable recovery of a hot rollback journal.
+            pending = os.path.lexists(str(Path(args.db).expanduser().resolve()) + '-journal')
+        if pending:
+            with reconcile.locked(args.db) as db:
+                reconcile.recover(db)
+    except (OSError, sqlite3.Error, ValueError):
+        pass  # Read-only or unavailable index; pending state remains visible.
     from django.conf import settings
     from django.core.management import execute_from_command_line
     from django.http import JsonResponse, HttpResponse, HttpResponseBadRequest, HttpResponseNotFound
@@ -518,12 +532,25 @@ def main():
             if (not isinstance(ids, list) or not 1 <= len(ids) <= 10
                     or any(type(i) is not int for i in ids) or len(set(ids)) != len(ids)):
                 raise ValueError
-            data = review()
-            if payload['inventory'] != data['inventory']:
-                raise ValueError
-            available = {r['id']: r for r in data['rows'] if r.get('eligible')}
-            moved = actions.perform(payload['action'], [available[i] for i in ids], args.db)
-            return JsonResponse({'moved': moved})
+            if payload['action'] != 'trash':
+                data = review()
+                if payload['inventory'] != data['inventory']:
+                    raise ValueError
+                available = {r['id']: r for r in data['rows'] if r.get('eligible')}
+                return JsonResponse({'moved': actions.perform(payload['action'], [available[i] for i in ids], args.db), 'pending': 0})
+            with reconcile.locked(args.db) as db:
+                # Refresh under the same exclusion lock as full-index replacement.
+                data = review()
+                if payload['inventory'] != data['inventory']:
+                    raise ValueError
+                available = {r['id']: r for r in data['rows'] if r.get('eligible')}
+                selected = [available[i] for i in ids]
+                reconcile.record(db, ids)
+                try:
+                    moved = actions.perform('trash', selected, args.db)
+                finally:
+                    pending = reconcile.recover(db)
+                return JsonResponse({'moved': moved, 'pending': pending})
         except (ValueError, KeyError, RuntimeError, OSError, sqlite3.Error, subprocess.SubprocessError):
             return HttpResponse(status=409)
         finally:
