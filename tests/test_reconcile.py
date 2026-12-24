@@ -110,3 +110,35 @@ class TrashReconciliation(unittest.TestCase):
             with self.assertRaises(BlockingIOError):
                 with locked(self.db):
                     pass
+
+    def test_review_post_reconciles_confirmed_fixture_move(self):
+        subprocess.run([sys.executable, '-c', '''
+import json, os, re, sqlite3, sys
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+import web
+from django.test import Client
+path, entry, file, parent, size = sys.argv[2:]
+sys.argv = ['web', '--db', path]
+with patch('django.core.management.execute_from_command_line'):
+    web.main()
+client = Client(HTTP_HOST='127.0.0.1')
+response = client.get('/?section=review')
+assert response.status_code == 200
+inventory = re.search(rb'storage-v1-([a-f0-9]+)-', response.content)[1].decode()
+payload = json.dumps(dict(action='trash', inventory=inventory, ids=[int(entry)]))
+headers = dict(HTTP_X_DISK_EXPLORER='review', HTTP_ORIGIN='http://127.0.0.1')
+with patch('actions.confirm', return_value=False):
+    response = client.post('/files', payload, content_type='application/json', **headers)
+    assert response.status_code == 200 and response.json()['moved'] == []
+assert Path(file).exists()
+with patch('actions.confirm', return_value=True), patch('actions.trash', side_effect=lambda p: p.rename(Path.home() / 'trash-fixture')):
+    response = client.post('/files', payload, content_type='application/json', **headers)
+    assert response.status_code == 200, response.status_code
+    assert response.json() == {'moved': [int(entry)], 'pending': 0}, response.json()
+with sqlite3.connect(path) as db:
+    assert db.execute('SELECT id FROM entries WHERE id=?',(entry,)).fetchone() is None
+    assert db.execute('SELECT tree_bytes FROM entries WHERE id=?',(parent,)).fetchone()[0] == int(size)
+assert not Path(file).exists()
+''', str(ROOT/'src'), str(self.db), str(self.id), str(self.file), str(self.parent), str(self.before-self.size)], check=True)
