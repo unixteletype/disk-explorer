@@ -41,6 +41,13 @@ class FileActions(unittest.TestCase):
             with self.assertRaises(ValueError):
                 actions.checked(row, self.db)
 
+    def test_action_refusal_types(self):
+        self.files[0].write_text('changed')
+        with self.assertRaises(actions.ChangedFile):
+            actions.checked(self.rows[0], self.db)
+        with self.assertRaises(actions.ProtectedFile):
+            actions.checked(self.rows[1], self.files[1])
+
     def test_protected_paths(self):
         for name in ['/System/library', '/nix/store/package', '/etc/hosts', self.home / 'Library/file',
                      self.home / 'Downloads/../file', self.home / 'Downloads/Test.app/binary',

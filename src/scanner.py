@@ -123,11 +123,15 @@ def main():
     p.add_argument('--incremental', action='store_true',
                    help='Atomically refresh a dedicated index for one explicit root')
     p.add_argument('--root', action='append', help='Scan only this tree; repeatable.')
+    p.add_argument('--exclude-index', action='append', default=[], help=argparse.SUPPRESS)
+    p.add_argument('--scan-id', type=int, help=argparse.SUPPRESS)
     p.add_argument('--max-db-mib', type=int, default=4096,
                    help='Maximum SQLite main database size in MiB (default 4096).')
     p.add_argument('--all-mounts', action='store_true',
                    help='Also scan mounted device filesystems including disk images.')
     args = p.parse_args()
+    if args.scan_id is not None and (args.scan_id <= 0 or args.incremental):
+        p.error('Scan ID requires a positive integer and full mode.')
     if args.max_db_mib < 1:
         p.error('--max-db-mib must be positive')
     if args.incremental and (not args.db or len(args.root or []) != 1 or args.all_mounts):
@@ -171,14 +175,18 @@ def main():
             db.close()
             p.error(str(exc))
     else:
+        if args.scan_id is not None and initialized:
+            db.close()
+            p.error('Explicit scan ID requires an empty database.')
         db.executescript(SCHEMA.format(sequence=""))
-        scan = db.execute('INSERT INTO scans(started_at, host, status) VALUES (?, ?, ?)',
-                          (int(time.time()), platform.node(), 'running')).lastrowid
+        scan = db.execute('INSERT INTO scans(id, started_at, host, status) VALUES (?, ?, ?, ?)',
+                          (args.scan_id, int(time.time()), platform.node(), 'running')).lastrowid
         db.commit()
     count = errors = 0
     seen_dirs = set()
     seen_links = set()
     excluded = {dbpath, *(dbpath + s for s in ('-journal', '-wal', '-shm'))}
+    excluded.update(os.path.realpath(os.path.expanduser(p)) for p in args.exclude_index)
     excluded_inodes = set()
     for path in excluded:
         try:

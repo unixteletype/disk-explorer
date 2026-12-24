@@ -9,6 +9,11 @@
         runtimeInputs = [ pkgs.coreutils ];
         text = ''exec ${python}/bin/python3 ${../src/scanner.py} "$@"'';
       };
+      rescan = pkgs.writeShellApplication {
+        name = "disk-rescan";
+        runtimeInputs = [ pkgs.coreutils ];
+        text = ''exec ${python}/bin/python3 ${../src}/rescan.py "$@"'';
+      };
       web = pkgs.writeShellApplication {
         name = "disk-explorer";
         runtimeInputs = pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.glib.bin;
@@ -17,12 +22,13 @@
     in {
       packages.default = pkgs.symlinkJoin {
         name = "disk-explorer-1.1.1";
-        paths = [ scanner web ];
+        paths = [ scanner rescan web ];
         postBuild = ''echo "${revision}" > "$out/revision"'';
         meta.mainProgram = "disk-explorer";
       };
       apps.default.program = "${config.packages.default}/bin/disk-explorer";
       apps.scan.program = "${config.packages.default}/bin/disk-index";
+      apps.rescan.program = "${config.packages.default}/bin/disk-rescan";
       devShells.default = pkgs.mkShellNoCC {
         packages = [ python pkgs.sqlite pkgs.git pkgs.gh pkgs.taskwarrior3 pkgs.jq ];
       };

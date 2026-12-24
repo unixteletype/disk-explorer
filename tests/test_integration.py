@@ -135,6 +135,11 @@ class Integration(unittest.TestCase):
                 self.assertIn('Storage', template.render(Context(web.load(db, section=section))))
 
         with closing(web.connect(self.db)) as db:
+            review = web.load(db, section='review')
+            review['rows'][0].update(group='downloads', unavailable='File changed since scan; rescan')
+            html = template.render(Context(review))
+            self.assertIn('Unavailable · File changed since scan; rescan', html)
+            self.assertNotIn('class="pick"', html)
             data = web.load(db)
             data['partial'] = True
             folder = dict(id=9876, value=1024, size='1 KiB')

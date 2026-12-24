@@ -38,6 +38,26 @@ Open [the folder viewer](http://127.0.0.1:8767/). Repeat the first command to re
 
 Each refresh rechecks metadata and commits changes together. Changed or renamed files need fresh decisions. Readers may briefly block. Allow extra space for the journal and temporary IDs. After interruption, fix the cause and retry. The last complete inventory survives. Keep older scanners away from incremental databases.
 
+To replace the **existing full index** rather than create another permanent index,
+stop all viewers and scanners first, then run:
+
+```sh
+nix run '.#rescan' -- --db "$HOME/disk-index-v2.sqlite3" --replace
+```
+
+This scans the same roots into a private temporary database, checks SQLite
+integrity and root coverage, then atomically replaces the existing path.
+It retains one rollback index at the same path with `.previous` appended.
+If macOS blocks some folders, the command refuses promotion by default.
+Use `--allow-skipped` only if you accept incomplete results (unreadable
+or missing roots still fail). Future rescans require `--rotate-backup`
+to explicitly replace the previous rollback index. The temporary database
+is capped at 4 GiB by default and the command requires extra free space.
+
+A rescan does not grant permissions or remove protections. Browser decisions
+do not carry over to a fresh full scan. Reopen the viewer at its existing
+address after success. See [recovery steps](docs/upgrade.md).
+
 For a separate full scan, run `nix run .#scan -- --db "$HOME/disk-index-new.sqlite3" --max-db-mib 4096`. Pass that same filename to the viewer. Scanner and viewer defaults differ.
 
 </details>
