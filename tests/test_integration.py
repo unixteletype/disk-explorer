@@ -76,6 +76,30 @@ class Integration(unittest.TestCase):
             self.assertEqual(web.load(db), data)
             self.assertEqual(web.load(db, section='browse'), listing)
 
+    def test_missing_file_and_restore(self):
+        with closing(web.connect(self.db)) as db:
+            row = web.load(db, section='review')['rows'][0]
+            path = Path(row['path'])
+            moved = self.root / 'moved'
+
+            def check(present):
+                for section in ('review', 'files', 'browse'):
+                    rows = web.load(db, folder=row['parent_id'], section=section)['rows']
+                    self.assertEqual(row['id'] in [r['id'] for r in rows], present, section)
+
+            check(True)
+            path.rename(moved)
+            try:
+                check(False)
+                from unittest.mock import patch
+                with patch('web.platform.node', return_value='another-host'):
+                    check(True)
+                with patch('web.os.lstat', side_effect=PermissionError):
+                    check(True)
+            finally:
+                moved.rename(path)
+            check(True)
+
     def test_review(self):
         with closing(web.connect(self.db)) as db:
             rows = web.load(db, section='review')['rows']
