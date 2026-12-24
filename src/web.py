@@ -83,7 +83,21 @@ def load(db, folder=None, page=1, section='overview'):
         primary['available_percent'] = max(0, min(100, round(100 * primary['free_bytes']/primary['total_bytes'], 1)))
     data = dict(scan=scan, partial=partial, section=section, primary=primary, vols=vols,
                 status_label={'running':'Scanning', 'failed':'Scan interrupted', 'complete':'Scan complete', 'complete_with_errors':'Finished with skipped items'}.get(scan['status'], scan['status']))
-    cols = 'id,parent_id,path,kind,traversal,logical_bytes,allocated_bytes,accounted_bytes,tree_bytes'
+    cols = 'id,parent_id,path,path_bytes,kind,traversal,logical_bytes,allocated_bytes,accounted_bytes,tree_bytes'
+
+    def visible(records):
+        # Check only this page. Permission errors do not prove a file is gone.
+        local = scan['host'] == platform.node()
+        for row in records:
+            if local and row['kind'] == 'file':
+                try:
+                    os.lstat(row['path_bytes'])
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                except OSError:
+                    pass
+            yield row
+
     def item(row):
         r = dict(row)
         r['name'] = r['path'].rstrip('/').rsplit('/', 1)[-1] or '/'
@@ -96,7 +110,7 @@ def load(db, folder=None, page=1, section='overview'):
         return r
 
     def bar_rows(records):
-        rows = [item(row) for row in records]
+        rows = [item(row) for row in visible(records)]
         maximum = max((r['value'] or 0 for r in rows), default=0)
         for r in rows:
             r['bar'] = round(100*(r['value'] or 0)/maximum, 1) if maximum else 0
@@ -153,7 +167,7 @@ def load(db, folder=None, page=1, section='overview'):
         rows = db.execute("SELECT * FROM entries WHERE scan_id=? AND kind='file' AND accounted_bytes>0 ORDER BY accounted_bytes DESC LIMIT 200", (sid,))
         data['rows'] = []
         data['scan_date'] = datetime.fromtimestamp(scan['finished_at'] or scan['started_at']).strftime('%d %b %Y')
-        for row in rows:
+        for row in visible(rows):
             r = item(row)
             r.update(group=review_group(r['path']), parent=str(Path(r['path']).parent),
                      modified=datetime.fromtimestamp(r['mtime_ns']/1e9).strftime('%d %b %Y'),
@@ -195,8 +209,13 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline
 .tile:focus-visible{z-index:1;scroll-margin-block:100px;min-width:32px;min-height:32px;outline-offset:-4px;outline-color:white}
 .tile:hover{text-decoration:underline;filter:brightness(1.1)}
 @media(forced-colors:active){.tile{border:1px solid LinkText}}
-</style></head><body><div class="shell"><aside class="sidebar"><div class="brand"><span class="brandmark" aria-hidden="true">▤</span>Storage</div><nav class="nav" aria-label="Main navigation"><a href="/" {% if section == 'overview' %}aria-current="page"{% endif %}>Overview</a><a href="/?section=review" {% if section == 'review' %}aria-current="page"{% endif %}>Review</a><a href="/?section=browse" {% if section == 'browse' %}aria-current="page"{% endif %}>Browse</a><a href="/?section=files" {% if section == 'files' %}aria-current="page"{% endif %}>Large files</a><a href="/?section=details" {% if section == 'details' %}aria-current="page"{% endif %}>Details</a></nav><div class="local">Local · On this device</div></aside><main>
+</style>
+{% if section == 'review' or section == 'browse' or section == 'files' %}
+<script nonce="{{nonce}}">addEventListener('pageshow', event => {if(event.persisted) location.reload()})</script>
+{% endif %}
+</head><body><div class="shell"><aside class="sidebar"><div class="brand"><span class="brandmark" aria-hidden="true">▤</span>Storage</div><nav class="nav" aria-label="Main navigation"><a href="/" {% if section == 'overview' %}aria-current="page"{% endif %}>Overview</a><a href="/?section=review" {% if section == 'review' %}aria-current="page"{% endif %}>Review</a><a href="/?section=browse" {% if section == 'browse' %}aria-current="page"{% endif %}>Browse</a><a href="/?section=files" {% if section == 'files' %}aria-current="page"{% endif %}>Large files</a><a href="/?section=details" {% if section == 'details' %}aria-current="page"{% endif %}>Details</a></nav><div class="local">Local · On this device</div></aside><main>
 <header class="top"><h1>{% if section == 'review' %}Review files{% elif section == 'browse' %}Browse{% elif section == 'files' %}Large files{% elif section == 'details' %}Details{% else %}Storage overview{% endif %}</h1>{% if scan %}<div class="status"><span {% if scan.status == 'failed' %}class="warning"{% endif %}>{{status_label}}</span><a href="?section={{section}}{% if folder %}&amp;folder={{folder}}{% endif %}{% if page %}&amp;page={{page}}{% endif %}">Refresh</a></div>{% endif %}</header>
+{% if scan and section != 'review' and section != 'files' %}<p class="caption">Rescan to update folder sizes and totals.</p>{% endif %}
 {% if not scan %}<section class="panel"><h2>No scan yet</h2><p class="note">Run the filesystem scanner to see your storage here.</p></section>{% elif section == 'overview' %}
 {% if primary %}<section class="panel" aria-label="Storage capacity"><div class="eyebrow">Available at scan start</div><div class="hero">{{primary.free}} <span>of {{primary.total}}</span></div><div class="capacity" role="img" aria-label="{{primary.available_percent}} percent available"><div class="free" style="width:{{primary.available_percent}}%"></div></div><div class="capacitylabels caption"><span>Not available</span><span>Available · {{primary.available_percent}}%</span></div></section>{% else %}<section class="panel"><p class="note">Storage capacity is not available yet.</p></section>{% endif %}
 <section class="panel"><div class="headrow"><h2>Largest folders</h2><a href="/?section=browse{% if root %}&amp;folder={{root}}{% endif %}">Browse all ›</a></div>{% if highlights %}
@@ -209,9 +228,9 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline
 </div>
 {% endif %}{% for r in highlights %}<div class="row"><div><a class="name" href="/?section=browse&amp;folder={{r.id}}">{{r.name}}</a>{% if r.incomplete %} <span class="caption">· Partial</span>{% endif %}<div class="track" aria-hidden="true"><div class="fill" style="width:{{r.bar}}%"></div></div></div><div class="size">{{r.size}}</div></div>{% empty %}<p class="empty">{% if scan.status == 'running' %}Folder sizes will appear as scanning progresses.{% else %}No finalized folder sizes in this root.{% endif %}</p>{% endfor %}</section>
 {% elif section == 'browse' %}<div class="crumb"><a href="/?section=browse">All roots</a>{% if current %}<a href="/?section=browse{% if current.parent_id %}&amp;folder={{current.parent_id}}{% endif %}">‹ Parent</a>{% endif %}</div><section class="panel"><h2>{% if current %}{{current.name}}{% else %}Volumes and roots{% endif %}</h2>{% if current %}<p class="path">{{current.path}}</p>{% endif %}{% if partial %}<p class="note">Saved results only. Some folders are unfinished.</p>{% endif %}
-{% for r in rows %}<div class="row"><div>{% if r.kind == 'directory' %}<a class="name" href="/?section=browse&amp;folder={{r.id}}">{{r.name}} ›</a>{% else %}<span class="name">{{r.name}}</span>{% endif %}{% if r.incomplete and r.value != None %} <span class="caption">· Partial</span>{% endif %}{% if r.value != None %}<div class="track" aria-hidden="true"><div class="fill" style="width:{{r.bar}}%"></div></div>{% endif %}</div><div class="size">{{r.size}}</div><details><summary>File information</summary><p class="path">{{r.path}}</p><p class="caption">{{r.kind}} · Allocated {{r.allocated}} · Logical {{r.logical}} · {{r.traversal}}</p></details></div>{% empty %}<p class="empty">No saved entries here.</p>{% endfor %}<div class="pager caption"><span>{% if page > 1 %}<a href="?section=browse{% if folder %}&amp;folder={{folder}}{% endif %}&amp;page={{prev}}">‹ Previous</a>{% endif %}</span><span>Page {{page}} of {{pages}}</span><span>{% if page < pages %}<a href="?section=browse{% if folder %}&amp;folder={{folder}}{% endif %}&amp;page={{next}}">Next ›</a>{% endif %}</span></div></section>
+{% for r in rows %}<div class="row"><div>{% if r.kind == 'directory' %}<a class="name" href="/?section=browse&amp;folder={{r.id}}">{{r.name}} ›</a>{% else %}<span class="name">{{r.name}}</span>{% endif %}{% if r.incomplete and r.value != None %} <span class="caption">· Partial</span>{% endif %}{% if r.value != None %}<div class="track" aria-hidden="true"><div class="fill" style="width:{{r.bar}}%"></div></div>{% endif %}</div><div class="size">{{r.size}}</div><details><summary>File information</summary><p class="path">{{r.path}}</p><p class="caption">{{r.kind}} · Allocated {{r.allocated}} · Logical {{r.logical}} · {{r.traversal}}</p></details></div>{% empty %}<p class="empty">No visible entries on this page.</p>{% endfor %}<div class="pager caption"><span>{% if page > 1 %}<a href="?section=browse{% if folder %}&amp;folder={{folder}}{% endif %}&amp;page={{prev}}">‹ Previous</a>{% endif %}</span><span>Page {{page}} of {{pages}}</span><span>{% if page < pages %}<a href="?section=browse{% if folder %}&amp;folder={{folder}}{% endif %}&amp;page={{next}}">Next ›</a>{% endif %}</span></div></section>
 {% elif section == 'review' %}
-<p class="note">Largest 200 files with recorded disk usage · {{scan_date}}{% if partial or scan.status == 'complete_with_errors' %} · Incomplete scan{% endif %}</p>
+<p class="note">Up to 200 files by disk space at scan time · {{scan_date}}{% if partial or scan.status == 'complete_with_errors' %} · Incomplete scan{% endif %}</p>
 <section class="panel">
 <div class="stats" aria-live="polite">
 <div><div class="eyebrow">Reviewed</div><div class="stat" id="progress"></div></div>
@@ -281,7 +300,7 @@ async function act(action, files){
       }
     }
     result.textContent=action==='reveal'?'Opened in Finder.':moved.length
-      ? moved.length+' of '+files.length+' moved to Trash. Refresh the index to update other views.'
+      ? moved.length+' of '+files.length+' moved to Trash. Rescan to update folder sizes.'
       : 'No files moved. Cancelled or Trash unavailable.';
     update();
   }catch{
@@ -323,7 +342,7 @@ for(const row of rows){
 el('scope').onchange=el('filter').onchange=update;
 update();
 </script>
-{% elif section == 'files' %}<p class="note">Largest 50 indexed files by accounted disk space.{% if partial %} Results are incomplete.{% endif %}</p><section class="panel">{% for r in rows %}<div class="row"><div><div class="name">{{r.name}}</div><div class="track" aria-hidden="true"><div class="fill" style="width:{{r.bar}}%"></div></div></div><div class="size">{{r.size}}</div><details><summary>File information</summary><p class="path">{{r.path}}</p><p class="caption">Allocated {{r.allocated}} · Logical {{r.logical}}</p>{% if r.parent_id %}<a href="/?section=browse&amp;folder={{r.parent_id}}">Show containing folder ›</a>{% endif %}</details></div>{% empty %}<p class="empty">No indexed files yet.</p>{% endfor %}</section>
+{% elif section == 'files' %}<p class="note">Up to 50 files by disk space at scan time.{% if partial %} Results are incomplete.{% endif %}</p><section class="panel">{% for r in rows %}<div class="row"><div><div class="name">{{r.name}}</div><div class="track" aria-hidden="true"><div class="fill" style="width:{{r.bar}}%"></div></div></div><div class="size">{{r.size}}</div><details><summary>File information</summary><p class="path">{{r.path}}</p><p class="caption">Allocated {{r.allocated}} · Logical {{r.logical}}</p>{% if r.parent_id %}<a href="/?section=browse&amp;folder={{r.parent_id}}">Show containing folder ›</a>{% endif %}</details></div>{% empty %}<p class="empty">No indexed files yet.</p>{% endfor %}</section>
 {% elif section == 'details' %}<section class="panel"><h2>Scan {{scan.id}}</h2><div class="stats"><div><div class="eyebrow">Entries</div><div class="stat">{{count}}</div></div><div><div class="eyebrow">Accounted storage</div><div class="stat">{{size}}</div></div><div><div class="eyebrow">Recorded errors</div><div class="stat">{{errors}}</div></div></div><p class="caption">Hard links are counted once. Snapshots, shared blocks, skipped paths and scan timing can affect totals.</p>{% if errors %}<details><summary>Show first 30 errors</summary>{% for e in sample_errors %}<p class="path">{{e.path}} · {{e.message}}</p>{% endfor %}</details>{% endif %}</section><section class="panel"><h2>Mounted volumes</h2><p class="note">Recorded at scan start. APFS volumes may share capacity; do not add their totals.</p>{% for v in vols %}<div class="vol"><strong>{{v.mount}}</strong><div class="caption">{{v.free}} available · {{v.total}} capacity · {{v.used}} volume used</div><div class="path">{{v.source}}</div></div>{% empty %}<p class="empty">No volume information.</p>{% endfor %}</section>{% endif %}</main></div></body></html>'''
 
 def store_summary():
