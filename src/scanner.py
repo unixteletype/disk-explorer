@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import time
+import host_identity
 
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS scans (
@@ -87,12 +88,12 @@ def begin_refresh(db, root):
             raise OSError('Expected one incremental scan.')
         saved = db.execute('SELECT path_bytes,device,inode FROM entries WHERE parent_id IS NULL').fetchone()
         info = os.stat(root)
-        if host != platform.node() or saved != (os.fsencode(root), str(info.st_dev), str(info.st_ino)):
+        if not host_identity.matches(host) or saved != (os.fsencode(root), str(info.st_dev), str(info.st_ino)):
             raise OSError('Root identity changed. Use a separate incremental index.')
         db.execute('DELETE FROM volumes WHERE scan_id=?', (scan,))
         return scan
     return db.execute('INSERT INTO scans(started_at,host,status) VALUES (?,?,?)',
-                      (int(time.time()), platform.node(), 'running')).lastrowid
+                      (int(time.time()), host_identity.recorded_name(), 'running')).lastrowid
 
 
 def refresh_entry(db, values):
@@ -180,7 +181,7 @@ def main():
             p.error('Explicit scan ID requires an empty database.')
         db.executescript(SCHEMA.format(sequence=""))
         scan = db.execute('INSERT INTO scans(id, started_at, host, status) VALUES (?, ?, ?, ?)',
-                          (args.scan_id, int(time.time()), platform.node(), 'running')).lastrowid
+                          (args.scan_id, int(time.time()), host_identity.recorded_name(), 'running')).lastrowid
         db.commit()
     count = errors = 0
     seen_dirs = set()

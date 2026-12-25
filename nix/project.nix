@@ -7,7 +7,7 @@
       scanner = pkgs.writeShellApplication {
         name = "disk-index";
         runtimeInputs = [ pkgs.coreutils ];
-        text = ''exec ${python}/bin/python3 ${../src/scanner.py} "$@"'';
+        text = ''exec ${python}/bin/python3 ${../src}/scanner.py "$@"'';
       };
       rescan = pkgs.writeShellApplication {
         name = "disk-rescan";

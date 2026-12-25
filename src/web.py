@@ -14,6 +14,7 @@ import subprocess
 import sys
 
 import actions
+import host_identity
 import reconcile
 
 
@@ -88,7 +89,7 @@ def load(db, folder=None, page=1, section='overview'):
 
     def visible(records):
         # Check only this page. Permission errors do not prove a file is gone.
-        local = scan['host'] == platform.node()
+        local = host_identity.matches(scan['host'])
         for row in records:
             if local and row['kind'] == 'file':
                 try:
@@ -496,7 +497,7 @@ def main():
         identity = (str(Path(args.db).expanduser().resolve()), scan['id'], scan['started_at'])
         data['inventory'] = hashlib.sha256(repr(identity).encode()).hexdigest()
         data['finder'] = sys.platform == 'darwin'
-        local = not data['partial'] and scan['host'] == platform.node()
+        local = not data['partial'] and host_identity.matches(scan['host'])
         for row in data['rows']:
             if local and row['group'] != 'other':
                 try:
