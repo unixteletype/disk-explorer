@@ -19,7 +19,7 @@ class ChangedFile(ValueError):
     pass
 
 
-def personal_path(raw):
+def personal_path(raw, inspect=False):
     path = Path(raw)
     home = Path.home()
     if sys.platform == 'darwin' and path.is_relative_to('/System/Volumes/Data/Users'):
@@ -29,7 +29,10 @@ def personal_path(raw):
     parts = path.relative_to(home).parts
     if len(parts) < 2 or parts[0] not in PERSONAL:
         raise ValueError
-    if any(p.startswith('.') or not p.isprintable() for p in parts):
+    git_pack = tuple(parts[-4:-1]) == ('.git', 'objects', 'pack') and parts[-1].endswith('.pack')
+    if '.git' in parts and not (inspect and git_pack):
+        raise ProtectedFile('Git-managed storage; manage the repository rather than individual objects')
+    if any(not p.isprintable() or (p.startswith('.') and not (inspect and git_pack and p == '.git')) for p in parts):
         raise ValueError
     if any(p.lower().endswith(('.app', '.bundle', '.framework', '.photoslibrary')) for p in parts[:-1]):
         raise ValueError
@@ -37,18 +40,30 @@ def personal_path(raw):
 
 
 def checked(row, database):
+    return verified(row, database, inspect=False)
+
+
+def reveal_checked(row, database):
+    return verified(row, database, inspect=True)
+
+
+def verified(row, database, inspect):
     try:
-        path = personal_path(row['path'])
+        path = personal_path(row['path'], inspect=inspect)
+    except ProtectedFile:
+        raise
     except ValueError as exc:
-        raise ProtectedFile from exc
+        raise ProtectedFile('Protected file or location') from exc
     if os.fsencode(row['path']) != row['path_bytes'] or path.resolve(strict=True) != path:
         raise ProtectedFile
     db = Path(database).expanduser().resolve()
     if path == db or str(path).startswith(str(db) + '-'):
         raise ProtectedFile
     info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
         raise ProtectedFile
+    if info.st_nlink != 1 and not inspect:
+        raise ProtectedFile(f'Hard-linked file ({info.st_nlink} links); removing one link will not free its storage')
     if info.st_dev != Path.home().stat().st_dev:
         raise ProtectedFile
     # A Mac can remount the home volume with a different device number.
@@ -108,14 +123,15 @@ def trash(path):
 
 
 def perform(action, rows, database):
-    paths = [checked(row, database) for row in rows]
-    if action == 'reveal' and len(paths) == 1 and sys.platform == 'darwin':
+    if action == 'reveal' and len(rows) == 1 and sys.platform == 'darwin':
+        path = reveal_checked(rows[0], database)
         mac("""
             ObjC.import('AppKit')
             const urls = [$.NSURL.fileURLWithPath(value)]
             $.NSWorkspace.sharedWorkspace.activateFileViewerSelectingURLs(urls)
-        """, str(paths[0]))
+        """, str(path))
         return []
+    paths = [checked(row, database) for row in rows]
     if action != 'trash' or not paths or len(set(paths)) != len(paths):
         raise ValueError
     if not confirm(paths):

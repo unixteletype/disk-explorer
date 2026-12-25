@@ -91,3 +91,34 @@ class FileActions(unittest.TestCase):
     @patch('actions.trash', side_effect=[None, OSError()])
     def test_partial_result(self, trash, confirm):
         self.assertEqual(actions.perform('trash', self.rows, self.db), [1])
+
+    def row_for(self, path):
+        s=path.lstat()
+        return dict(id=9,path=str(path),path_bytes=os.fsencode(path),device=str(s.st_dev),inode=str(s.st_ino),logical_bytes=s.st_size,mtime_ns=s.st_mtime_ns,ctime_ns=s.st_ctime_ns)
+
+    @patch('actions.mac')
+    @patch('actions.trash')
+    def test_hard_link_inspection_is_not_removal(self, trash, mac):
+        path=self.files[0]
+        os.link(path,self.home/'second-link')
+        row=self.row_for(path)
+        with self.assertRaisesRegex(actions.ProtectedFile,'Hard-linked'):
+            actions.checked(row,self.db)
+        self.assertEqual(actions.reveal_checked(row,self.db),path)
+        if sys.platform=='darwin':
+            self.assertEqual(actions.perform('reveal',[row],self.db),[])
+            mac.assert_called_once()
+        with self.assertRaises(actions.ProtectedFile):
+            actions.perform('trash',[row],self.db)
+        trash.assert_not_called()
+
+    def test_git_pack_inspection_is_not_removal(self):
+        path=self.home/'Downloads'/'repo'/'.git'/'objects'/'pack'/'fixture.pack'
+        path.parent.mkdir(parents=True)
+        path.write_text('synthetic')
+        row=self.row_for(path)
+        with self.assertRaisesRegex(actions.ProtectedFile,'Git-managed'):
+            actions.checked(row,self.db)
+        self.assertEqual(actions.reveal_checked(row,self.db),path)
+        with self.assertRaises(actions.ProtectedFile):
+            actions.reveal_checked(dict(row,path=str(self.home/'Downloads'/'.secret')),self.db)
