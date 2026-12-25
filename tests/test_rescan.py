@@ -22,6 +22,9 @@ class Rescan(unittest.TestCase):
         self.file = self.tree / 'item'
         self.file.write_bytes(b'first')
         self.run_scan(self.db)
+        identity = patch.object(rescan.host_identity, "configured_mac_name", return_value=rescan.host_identity.configured_mac_name())
+        identity.start()
+        self.addCleanup(identity.stop)
         self.before = self.db.read_bytes()
 
     def run_scan(self, db):

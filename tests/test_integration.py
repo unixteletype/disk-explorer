@@ -92,7 +92,7 @@ class Integration(unittest.TestCase):
             try:
                 check(False)
                 from unittest.mock import patch
-                with patch('web.platform.node', return_value='another-host'):
+                with patch('web.host_identity.matches', return_value=False):
                     check(True)
                 with patch('web.os.lstat', side_effect=PermissionError):
                     check(True)

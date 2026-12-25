@@ -5,7 +5,7 @@ from contextlib import closing
 import fcntl
 import os
 from pathlib import Path
-import platform
+import host_identity
 import sqlite3
 import stat
 import subprocess
@@ -38,7 +38,7 @@ def snapshot(path):
         if db.execute('PRAGMA application_id').fetchone()[0] == REFRESH_ID:
             raise ValueError('Use the existing incremental scan command for this index.')
         scan = db.execute('SELECT id,host,status,started_at,finished_at FROM scans ORDER BY id DESC LIMIT 1').fetchone()
-        if not scan or scan[1] != platform.node() or scan[2] not in ('complete', 'complete_with_errors'):
+        if not scan or not host_identity.matches(scan[1]) or scan[2] not in ('complete', 'complete_with_errors'):
             raise ValueError('Expected a completed local full scan.')
         roots = db.execute('SELECT path_bytes FROM entries WHERE scan_id=? AND parent_id IS NULL ORDER BY id', (scan[0],)).fetchall()
         if not roots:

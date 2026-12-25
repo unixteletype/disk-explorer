@@ -3,7 +3,7 @@ from contextlib import contextmanager, closing
 import fcntl
 import os
 from pathlib import Path
-import platform
+import host_identity
 import sqlite3
 import stat
 import sys
@@ -49,7 +49,7 @@ def pending_count(db):
 
 def current_scan(db):
     row = db.execute('SELECT id,host,status FROM scans ORDER BY id DESC LIMIT 1').fetchone()
-    if not row or row['host'] != platform.node() or row['status'] not in ('complete', 'complete_with_errors'):
+    if not row or not host_identity.matches(row['host']) or row['status'] not in ('complete', 'complete_with_errors'):
         raise ValueError('Expected a completed local scan.')
     return row['id']
 
