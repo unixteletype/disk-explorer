@@ -257,8 +257,8 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline
 <div class="size">{{r.size}}</div>
 <div class="decide">
 {% if r.eligible %}<label><input class="pick" type="checkbox" aria-label="Select {{r.path}}"> Select</label>
-{% if finder %}<button class="reveal" aria-label="Reveal {{r.name}} in Finder">Reveal in Finder</button>{% endif %}
-{% elif r.group != 'other' %}<span class="caption">Unavailable · {{r.unavailable|default:"Check permissions or rescan"}}</span>{% endif %}
+{% elif r.group != 'other' %}<span class="caption">{% if r.protected %}Inspect only{% else %}Unavailable{% endif %} · {{r.unavailable|default:"Check permissions or rescan"}}</span>{% endif %}
+{% if finder and r.revealable %}<button class="reveal" aria-label="Reveal {{r.name}} in Finder">Reveal in Finder</button>{% endif %}
 {% if r.group == 'other' %}<span class="caption">Outside personal folders · Inspect only</span>{% else %}
 <select aria-label="Decision for {{r.name}}"><option value="later">Undecided</option><option value="keep">Keep</option><option value="archive">Archive</option><option value="remove">Consider removing</option></select>{% endif %}
 {% if r.parent_id %}<a href="?section=browse&amp;folder={{r.parent_id}}">Show folder ›</a>{% endif %}</div>
@@ -502,14 +502,23 @@ def main():
                 try:
                     actions.checked(row, args.db)
                     row['eligible'] = True
+                    row['revealable'] = True
                 except PermissionError:
                     row['unavailable'] = 'Permission denied'
                 except FileNotFoundError:
                     row['unavailable'] = 'File no longer exists; rescan'
                 except actions.ChangedFile:
                     row['unavailable'] = 'File changed since scan; rescan'
-                except actions.ProtectedFile:
-                    row['unavailable'] = 'Protected file or location'
+                except actions.ProtectedFile as exc:
+                    row['unavailable'] = str(exc) or 'Protected file or location'
+                    row['protected'] = True
+                    row['plan_bytes'] = 0
+                    if data['finder']:
+                        try:
+                            actions.reveal_checked(row, args.db)
+                            row['revealable'] = True
+                        except (ValueError, OSError, RuntimeError):
+                            pass
                 except (ValueError, OSError, RuntimeError):
                     row['unavailable'] = 'Cannot verify file; check permissions or rescan'
             elif row['group'] != 'other':
@@ -532,12 +541,14 @@ def main():
             if (not isinstance(ids, list) or not 1 <= len(ids) <= 10
                     or any(type(i) is not int for i in ids) or len(set(ids)) != len(ids)):
                 raise ValueError
-            if payload['action'] != 'trash':
+            if payload['action'] == 'reveal':
                 data = review()
                 if payload['inventory'] != data['inventory']:
                     raise ValueError
-                available = {r['id']: r for r in data['rows'] if r.get('eligible')}
+                available = {r['id']: r for r in data['rows'] if r.get('revealable')}
                 return JsonResponse({'moved': actions.perform(payload['action'], [available[i] for i in ids], args.db), 'pending': 0})
+            if payload['action'] != 'trash':
+                raise ValueError
             with reconcile.locked(args.db) as db:
                 # Refresh under the same exclusion lock as full-index replacement.
                 data = review()

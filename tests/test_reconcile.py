@@ -142,3 +142,42 @@ with sqlite3.connect(path) as db:
     assert db.execute('SELECT tree_bytes FROM entries WHERE id=?',(parent,)).fetchone()[0] == int(size)
 assert not Path(file).exists()
 ''', str(ROOT/'src'), str(self.db), str(self.id), str(self.file), str(self.parent), str(self.before-self.size)], check=True)
+
+    def test_protected_review_inspection_and_trash_denial(self):
+        import os
+        os.link(self.file, self.home/'other-link')
+        pack=self.folder/'repo'/'.git'/'objects'/'pack'/'fixture.pack'
+        pack.parent.mkdir(parents=True)
+        pack.write_bytes(b'p'*8192)
+        fresh=self.home/'protected-index.sqlite3'
+        subprocess.run([sys.executable,str(ROOT/'src/scanner.py'),'--root',str(self.folder),'--db',str(fresh),'--max-db-mib','16'],check=True,capture_output=True)
+        subprocess.run([sys.executable, '-c', '''
+import json,re,sqlite3,sys
+from unittest.mock import patch
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+import web
+from django.test import Client
+path,file,pack=sys.argv[2:]
+sys.argv=['web','--db',path]
+with patch('django.core.management.execute_from_command_line'):
+    web.main()
+client=Client(HTTP_HOST='127.0.0.1')
+response=client.get('/?section=review')
+assert response.status_code==200
+assert b'Hard-linked file' in response.content and b'Git-managed storage' in response.content
+inventory=re.search(rb'storage-v1-([a-f0-9]+)-',response.content)[1].decode()
+headers=dict(HTTP_X_DISK_EXPLORER='review',HTTP_ORIGIN='http://127.0.0.1')
+with sqlite3.connect(path) as db:
+    for name in (file,pack):
+        id=db.execute('SELECT id FROM entries WHERE path=?',(name,)).fetchone()[0]
+        def post(action):
+            return client.post('/files',json.dumps(dict(action=action,inventory=inventory,ids=[id])),content_type='application/json',**headers)
+        with patch('actions.confirm') as confirm,patch('actions.trash') as trash,patch('actions.mac') as mac:
+            assert post('trash').status_code==409
+            confirm.assert_not_called();trash.assert_not_called()
+            if sys.platform=='darwin':
+                assert post('reveal').status_code==200
+                mac.assert_called_once()
+        assert Path(name).is_file()
+''', str(ROOT/'src'),str(fresh),str(self.file),str(pack)],check=True)

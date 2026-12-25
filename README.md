@@ -12,7 +12,7 @@ In **Review**, select up to 10 personal files. Check the estimate, choose **Move
 
 - **Consider removing** only saves a decision in this browser. Changing filters clears hidden selections.
 - Restore mistakes from Trash. Space stays occupied until you empty it yourself. Confirmed Trash moves update saved folder estimates without a full scan. Restore or other external changes still require a rescan. Unverified changes remain flagged for recovery.
-- Actions require a desktop session and an unchanged file from this computer. System paths, the Nix store, links and hidden files stay protected.
+- Actions require a desktop session and an unchanged file from this computer. System paths, the Nix store, hard links and hidden files stay protected from removal. Hard-linked files and verified Git object packs can be revealed in Finder for inspection; manage Git storage as a repository, not by deleting individual pack files.
 
 ## If the viewer is offline
 
